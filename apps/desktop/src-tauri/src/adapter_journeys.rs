@@ -273,3 +273,110 @@ fn journey_sun_harness_import_to_detail() {
         "systemPrompt 系统块应进详情（上下文插件展示用）"
     );
 }
+
+/// 合成一个 WorkBuddy 会话：转录文件（三块用户消息 + 思考 + 工具配对）+ 索引库标题。
+fn make_workbuddy_session(root: &std::path::Path) -> std::path::PathBuf {
+    let dir = root.join("projects/Users-me-proj");
+    std::fs::create_dir_all(&dir).expect("mkdir failed");
+    let lines = [
+        r#"{"id":"m1","timestamp":1797215279838,"type":"message","role":"user","content":[{"type":"input_text","text":"<system-reminder data-role=\"user-context\">\n<user_info>\nOS Version: darwin\n</user_info>\n</system-reminder>"},{"type":"input_text","text":"<user_query>跑一下测试</user_query>"}],"providerData":{"startsNewUserRequest":true},"sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+        r#"{"id":"r1","parentId":"m1","timestamp":1797215284615,"type":"reasoning","providerData":{"model":"hy4-flash-free"},"content":[],"rawContent":[{"type":"reasoning_text","text":"先看测试怎么跑。"}],"sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+        r#"{"id":"c1","parentId":"r1","timestamp":1797215284713,"type":"function_call","callId":"call_j1","name":"Bash","arguments":"{\"command\":\"cargo test -p app\"}","sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+        r#"{"id":"x1","parentId":"c1","timestamp":1797215284802,"type":"function_call_result","name":"Bash","callId":"call_j1","status":"completed","output":{"type":"text","text":"test result: ok. 3 passed"},"sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+        r#"{"id":"a1","parentId":"x1","timestamp":1797215286000,"type":"message","role":"assistant","status":"completed","providerData":{"model":"hy4-flash-free"},"content":[{"type":"output_text","text":"测试全绿。"}],"sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+        r#"{"id":"t1","timestamp":1797215287000,"type":"ai-title","aiTitle":"文件里的 AI 标题","sessionId":"wb-journey","cwd":"/Users/me/proj"}"#,
+    ];
+    let file = dir.join("wb-journey.jsonl");
+    std::fs::write(&file, lines.join("\n")).expect("file I/O failed");
+    // 索引库：标题以它为准
+    ch_adapter_workbuddy::test_support::write_index(
+        root,
+        "('wb-journey','/Users/me/proj','u','WorkBuddy 会话标题',NULL,NULL,1797215270000,1797215287000,NULL,'local')",
+    );
+    file
+}
+
+/// 旅程：WorkBuddy 会话 → 发现 → 解析 → 入库 → 详情
+/// （标题取索引库、正文已剥提醒、命令配对输出、思考与系统块可见）。
+#[test]
+fn journey_workbuddy_import_to_detail() {
+    let app = tauri::test::mock_app();
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    use tauri::Manager as _;
+    let state = DaemonState::open(DaemonStateConfig {
+        data_dir: dir.path().to_path_buf(),
+        ..Default::default()
+    })
+    .expect("open state");
+    app.manage(state);
+    let state = app.state::<DaemonState>();
+
+    // 1. 发现 + 解析
+    let root = dir.path().join(".workbuddy");
+    let session_file = make_workbuddy_session(&root);
+    let found = ch_adapter_workbuddy::discover_sessions(&root).expect("discover workbuddy");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "WorkBuddy 会话标题");
+    assert!(found[0].title_from_index);
+    let raw =
+        ch_adapter_workbuddy::parse_session(&root, &session_file).expect("parse workbuddy session");
+    assert_eq!(
+        raw.title.as_deref(),
+        Some("WorkBuddy 会话标题"),
+        "索引库标题优先"
+    );
+    assert_eq!(raw.messages.len(), 2, "user + assistant 正文各 1 条");
+    assert_eq!(
+        raw.messages[0].text.as_deref(),
+        Some("跑一下测试"),
+        "提醒块不进正文"
+    );
+    assert_eq!(
+        raw.events.len(),
+        3,
+        "命令 1 条 + system_block 1 条 + thinking 1 条"
+    );
+
+    // 2. 入库
+    let dto =
+        crate::commands::import_raw_to_state(&state, raw, Some("WorkBuddy"), None).expect("import");
+    let conv_id = dto.conversation_id.clone();
+
+    // 3. 详情：标题 / provider / 命令输出 / 思考 / 系统块全链路可见
+    let detail = tauri::async_runtime::block_on(crate::commands::get_conversation_detail(
+        state.clone(),
+        conv_id.clone(),
+    ))
+    .expect("detail");
+    assert_eq!(
+        detail.conversation.title.as_deref(),
+        Some("WorkBuddy 会话标题")
+    );
+    assert_eq!(detail.conversation.provider, "workbuddy");
+    assert_eq!(detail.messages.len(), 2);
+    assert_eq!(
+        detail.messages[0].content_text.as_deref(),
+        Some("跑一下测试"),
+        "入库后的正文不应带提醒块"
+    );
+    let cmd = detail
+        .events
+        .iter()
+        .find(|e| e.event_type == "command_completed")
+        .expect("bash 配对后应 Completed");
+    assert!(
+        cmd.payload_json
+            .as_deref()
+            .unwrap_or_default()
+            .contains("3 passed"),
+        "payload 应含配对输出"
+    );
+    assert!(
+        detail.events.iter().any(|e| e.event_type == "thinking"),
+        "思考过程应进详情（上下文插件展示用）"
+    );
+    assert!(
+        detail.events.iter().any(|e| e.event_type == "system_block"),
+        "提醒块应进详情（上下文插件展示用）"
+    );
+}
