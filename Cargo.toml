@@ -24,6 +24,7 @@ members = [
     "crates/adapter-codex",
     "crates/adapter-deepseek-harness",
     "crates/adapter-sun-harness",
+    "crates/adapter-workbuddy",
     "crates/ops-metrics",
     "crates/audit",
     "crates/adapter-jsonl",

@@ -1,0 +1,23 @@
+[package]
+name = "ch-adapter-workbuddy"
+description = "WorkBuddy（腾讯桌面 Agent）Adapter：读取 ~/.workbuddy/projects 下 <id>.jsonl 与 workbuddy.db 索引（plan §10.5）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ch-adapter-sdk = { path = "../adapter-sdk" }
+ch-domain = { path = "../domain" }
+ch-normalization = { path = "../normalization" }
+thiserror.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.31", features = ["bundled"] }
+time.workspace = true
+
+# 把测试夹具开放给 threadock 应用的测试（夹具单源）；生产构建不开
+[features]
+test-support = []
+
+[dev-dependencies]
+tempfile = "3"
