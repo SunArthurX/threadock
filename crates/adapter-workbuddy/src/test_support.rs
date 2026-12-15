@@ -50,3 +50,53 @@ pub fn write_session(projects: &Path, id: &str, lines: &[&str]) -> PathBuf {
     std::fs::write(&path, lines.join("\n")).expect("write failed");
     path
 }
+
+/// 在 `root/projects/` 下写一条最小会话（用户 + 助手），可选带文件内标题行。
+#[must_use]
+pub fn session_file(root: &Path, id: &str, title_line: Option<&str>) -> PathBuf {
+    let user = USER_TURN.replace("wb-1", id);
+    let assistant = ASSISTANT.replace("wb-1", id);
+    let title = title_line.map(|t| t.replace("wb-1", id));
+    let mut lines = vec![user.as_str(), assistant.as_str()];
+    if let Some(t) = title.as_deref() {
+        lines.push(t);
+    }
+    write_session(&root.join("projects"), id, &lines)
+}
+
+/// 在 `root` 下造索引库（真实 `sessions` 表列的子集）。`rows` 是 INSERT 的 VALUES 部分，
+/// 列序为 `id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport`；
+/// 空串表示只有表结构。
+pub fn write_index(root: &Path, rows: &str) {
+    std::fs::create_dir_all(root).expect("mkdir failed");
+    exec_index(
+        root,
+        "CREATE TABLE sessions (
+            id TEXT PRIMARY KEY,
+            cwd TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            title TEXT,
+            custom_title TEXT,
+            model TEXT,
+            status TEXT NOT NULL DEFAULT 'Pending',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER,
+            transport TEXT NOT NULL DEFAULT 'local'
+         );",
+    );
+    if !rows.is_empty() {
+        exec_index(
+            root,
+            &format!(
+                "INSERT INTO sessions (id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport) VALUES {rows};"
+            ),
+        );
+    }
+}
+
+/// 在 `root` 的索引库上执行任意 SQL（库不存在则新建）：测试里改标题、造表结构漂移。
+pub fn exec_index(root: &Path, sql: &str) {
+    let conn = rusqlite::Connection::open(root.join("workbuddy.db")).expect("open index");
+    conn.execute_batch(sql).expect("exec sql");
+}

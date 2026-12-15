@@ -23,6 +23,10 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+mod index;
+
+pub use index::{discover_sessions, DiscoveredSession};
+
 use ch_domain::{EventType, Provider, Role};
 use ch_normalization::{RawConversation, RawEvent, RawMessage};
 use serde_json::Value;
@@ -58,10 +62,37 @@ const REMINDER_TAGS: &[&str] = &["system-reminder", "automation_system_reminder"
 /// 用户真实提问的包裹标签。
 const QUERY_TAG: &str = "user_query";
 
+/// 解析单条 WorkBuddy 会话。
+///
+/// `root` 是数据根目录（用来读索引库）：标题 / 模型 / 起始时间以索引库为准，
+/// 索引库读不到时全部退回文件内信息。已删过滤在发现层做，这里不管。
+pub fn parse_session(
+    root: impl AsRef<Path>,
+    file_path: impl AsRef<Path>,
+) -> AdapterResult<RawConversation> {
+    let mut raw = parse_file(file_path.as_ref())?;
+    let index = index::session_index(root.as_ref());
+    if let Some(meta) = index.get(&raw.source_conversation_id) {
+        apply_meta(&mut raw, meta);
+    }
+    Ok(raw)
+}
+
+/// 把索引库元信息叠加到解析结果上。
+fn apply_meta(raw: &mut RawConversation, meta: &index::SessionMeta) {
+    let (title, _) = index::effective_title(Some(meta), raw.title.as_deref());
+    if let Some(t) = title {
+        raw.title = Some(t);
+    }
+    if meta.model.is_some() {
+        raw.model.clone_from(&meta.model);
+    }
+    if let Some(ts) = meta.created_at_ms.and_then(ms_to_ts) {
+        raw.started_at = Some(ts);
+    }
+}
+
 /// 纯文件解析：只看转录文件。坏行（崩溃留下的半截行）跳过。
-//
-// Task 4 的 `parse_session` 是首个非测试调用方；在那之前纯 lib 构建下是死代码。
-#[allow(dead_code)]
 fn parse_file(file_path: &Path) -> AdapterResult<RawConversation> {
     if !file_path.exists() {
         return Err(WorkBuddyError::NotFound(file_path.display().to_string()));
@@ -277,6 +308,9 @@ impl Parser {
             EventType::ToolCallStarted => EventType::ToolCallCompleted,
             other => other,
         };
+        // 配对完成即出队：同一 callId 再来的结果走「无配对调用」忽略路径（先到者胜），
+        // 不然重复结果会二次合并，残留上一次的 status / error 键
+        self.pending.remove(&call_id);
     }
 
     fn into_conversation(mut self, session_id: String) -> AdapterResult<RawConversation> {
@@ -971,6 +1005,37 @@ mod tests {
             .events
             .iter()
             .all(|e| str_of(e.payload_json.as_ref(), "/output").as_deref() != Some("?")));
+    }
+
+    /// 同一 callId 的重复结果只并入第一次（先到者胜）；不产生额外事件，也不残留旧键。
+    #[test]
+    fn duplicate_result_for_same_call_id_is_ignored() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let call = r#"{"id":"c1","timestamp":1797215284713,"type":"function_call","callId":"call_dup","name":"Bash","arguments":"{\"command\":\"dup\"}","sessionId":"wb-1"}"#;
+        let first = r#"{"id":"x1","timestamp":1797215284802,"type":"function_call_result","name":"Bash","callId":"call_dup","status":"completed","output":{"type":"text","text":"A"},"sessionId":"wb-1"}"#;
+        let second = r#"{"id":"x2","timestamp":1797215284803,"type":"function_call_result","name":"Bash","callId":"call_dup","status":"completed","output":{"type":"text","text":"B"},"sessionId":"wb-1"}"#;
+        let raw = parse_lines(dir.path(), &[USER_TURN, call, first, second, ASSISTANT]);
+
+        // 1 个工具事件 + 2 个提醒块；重复结果不产生额外事件
+        assert_eq!(raw.events.len(), 3);
+        let bash = &raw.events[0];
+        assert_eq!(bash.event_type, EventType::CommandCompleted);
+        assert_eq!(
+            str_of(bash.payload_json.as_ref(), "/output").as_deref(),
+            Some("A"),
+            "重复结果忽略，先到者胜"
+        );
+        assert_eq!(
+            str_of(bash.payload_json.as_ref(), "/cmd").as_deref(),
+            Some("dup"),
+            "其余 payload 键不受重复结果影响"
+        );
+        assert!(
+            bash.payload_json
+                .as_ref()
+                .is_some_and(|p| p.get("status").is_none()),
+            "重复结果不应留下 status 残键"
+        );
     }
 
     #[test]
