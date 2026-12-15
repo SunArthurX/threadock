@@ -537,8 +537,7 @@ fn workbuddy_root(home: &str) -> String {
         })
 }
 
-/// WorkBuddy 根目录解析（供 Task 6 的命令注册前的过渡：本测试外的 lib 构建暂无调用方）。
-#[allow(dead_code)] // Task 6 注册命令后此处变为已用，属性可移除
+/// WorkBuddy 根目录解析。
 pub(crate) fn workbuddy_home() -> Result<String, String> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -547,7 +546,6 @@ pub(crate) fn workbuddy_home() -> Result<String, String> {
 }
 
 /// 列出 WorkBuddy 会话。
-#[expect(dead_code)] // Task 6 注册本命令后此预期失效（clippy 会报错提醒移除）
 #[tauri::command]
 pub(crate) async fn list_workbuddy_sessions(
     state: tauri::State<'_, DaemonState>,
@@ -569,7 +567,6 @@ pub(crate) async fn list_workbuddy_sessions(
 }
 
 /// 从 WorkBuddy 导入一条会话。
-#[expect(dead_code)] // Task 6 注册本命令后此预期失效（clippy 会报错提醒移除）
 #[tauri::command]
 pub(crate) async fn import_from_workbuddy(
     state: tauri::State<'_, DaemonState>,

@@ -289,6 +289,8 @@ pub fn run() {
             import_from_deepseek,
             list_sun_sessions,
             import_from_sun,
+            list_workbuddy_sessions,
+            import_from_workbuddy,
             ops_sync,
             ops_overview,
             ops_by_provider,
@@ -430,6 +432,7 @@ mod tests {
             "codex",
             "deepseek",
             "sun",
+            "workbuddy",
         ] {
             assert_eq!(
                 v.get(format!("{k}_imported")),

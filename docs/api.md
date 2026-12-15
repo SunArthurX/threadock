@@ -586,6 +586,12 @@
 |------|------|
 | sessionId | `ImportResultDto` |
 
+### `import_from_workbuddy`
+
+| 参数 | 返回 |
+|------|------|
+| sessionId | `ImportResultDto` |
+
 ### `import_from_zcode`
 
 | 参数 | 返回 |
@@ -641,6 +647,12 @@
 |  | `SourceSessionDto[]` |
 
 ### `list_sun_sessions`
+
+| 参数 | 返回 |
+|------|------|
+|  | `SourceSessionDto[]` |
+
+### `list_workbuddy_sessions`
 
 | 参数 | 返回 |
 |------|------|
