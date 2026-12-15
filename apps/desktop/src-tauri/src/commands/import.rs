@@ -120,6 +120,7 @@ pub(crate) fn import_ctx(state: &DaemonState) -> ImportCtx {
         "prov_minimax-code",
         "prov_codex",
         "prov_deepseek-harness",
+        "prov_workbuddy",
     ] {
         if let Ok(m) = repo.import_state_map(pid) {
             states.insert(pid.to_string(), m);
@@ -514,6 +515,80 @@ pub(crate) async fn import_from_sun(
     })
 }
 
+/// 非空环境变量（空白视为未设置，两端空白忽略）。
+fn env_dir(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+}
+
+/// WorkBuddy 数据根目录（WorkBuddy 自身 `resolveConfigDir` 的规则）：
+/// `$WORKBUDDY_CONFIG_DIR` → `$CODEBUDDY_CONFIG_DIR` → `~/($WORKBUDDY_DATA_FOLDER_NAME | .workbuddy)`。
+/// `source_table` 传它的 home 参数，命令层传真实 HOME。
+fn workbuddy_root(home: &str) -> String {
+    env_dir("WORKBUDDY_CONFIG_DIR")
+        .or_else(|| env_dir("CODEBUDDY_CONFIG_DIR"))
+        .unwrap_or_else(|| {
+            format!(
+                "{home}/{}",
+                env_dir("WORKBUDDY_DATA_FOLDER_NAME").unwrap_or_else(|| ".workbuddy".to_string())
+            )
+        })
+}
+
+/// WorkBuddy 根目录解析（供 Task 6 的命令注册前的过渡：本测试外的 lib 构建暂无调用方）。
+#[allow(dead_code)] // Task 6 注册命令后此处变为已用，属性可移除
+pub(crate) fn workbuddy_home() -> Result<String, String> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map_err(|_| "no HOME".to_string())?;
+    Ok(workbuddy_root(&home))
+}
+
+/// 列出 WorkBuddy 会话。
+#[expect(dead_code)] // Task 6 注册本命令后此预期失效（clippy 会报错提醒移除）
+#[tauri::command]
+pub(crate) async fn list_workbuddy_sessions(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<Vec<SourceSessionDto>, String> {
+    let home = workbuddy_home()?;
+    let sessions = ch_adapter_workbuddy::discover_sessions(&home)
+        .map_err(|e| format!("discover workbuddy: {e}"))?;
+    let ictx = import_ctx(&state);
+    Ok(sessions
+        .into_iter()
+        .map(|s| SourceSessionDto {
+            imported: imported_flag(&ictx, "prov_workbuddy", &s.session_id, s.mtime_ms),
+            session_id: s.session_id,
+            title: s.title,
+            detail: format!("{} 条消息", s.message_count),
+            message_count: Some(s.message_count),
+        })
+        .collect())
+}
+
+/// 从 WorkBuddy 导入一条会话。
+#[expect(dead_code)] // Task 6 注册本命令后此预期失效（clippy 会报错提醒移除）
+#[tauri::command]
+pub(crate) async fn import_from_workbuddy(
+    state: tauri::State<'_, DaemonState>,
+    session_id: String,
+) -> Result<ImportResultDto, String> {
+    run_blocking(|| {
+        let home = workbuddy_home()?;
+        let sessions = ch_adapter_workbuddy::discover_sessions(&home)
+            .map_err(|e| format!("discover workbuddy: {e}"))?;
+        let session = sessions
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        let raw = ch_adapter_workbuddy::parse_session(&home, &session.file_path)
+            .map_err(|e| format!("parse workbuddy: {e}"))?;
+        import_raw_to_state(&state, raw, Some("WorkBuddy"), session.mtime_ms)
+    })
+}
+
 /// 启动时自动拉取 ZCode / Claude Code / Cursor / MiniMax 最新会话（plan §6.1 自动发现/同步）。
 /// 返回导入统计。最多各导入 limit 个最新会话。
 /// 若已有重置/同步在进行中，返回「同步中」标记（不阻塞 UI）。
@@ -823,6 +898,50 @@ pub(crate) fn source_table(home: &str) -> Vec<SourceSync<'_>> {
             }),
         });
     }
+
+    // WorkBuddy：$WORKBUDDY_CONFIG_DIR|$CODEBUDDY_CONFIG_DIR|~/.workbuddy/projects 下 <cwd>/<id>.jsonl
+    let wb_root = workbuddy_root(home);
+    if mk(std::path::Path::new(&format!("{wb_root}/projects")).exists()) {
+        let root = wb_root.clone();
+        let root_for_parse = wb_root;
+        out.push(SourceSync {
+            provider_id: "prov_workbuddy",
+            stat_key: "workbuddy",
+            workspace: "WorkBuddy",
+            // 文件 mtime 模型（同 Claude Code / Codex）：只有成功导入才记观察时间
+            records_observed: false,
+            discover: Box::new(move || {
+                ch_adapter_workbuddy::discover_sessions(&root)
+                    .map(|v| {
+                        v.into_iter()
+                            .map(|s| SourceItem {
+                                src_ms: s.mtime_ms.unwrap_or(0),
+                                observed_ms: s.mtime_ms,
+                                session_id: s.session_id.clone(),
+                                file_path: Some(s.file_path),
+                                parent_id: None,
+                                // 只有索引库给出的标题参与「源侧改名」比对：
+                                // 索引库暂时读不到时标题会退回文件内的 ai-title，
+                                // 让它参与比对会把用户改过的名刷回去
+                                title: if s.title_from_index {
+                                    listing_title(s.title)
+                                } else {
+                                    None
+                                },
+                            })
+                            .collect()
+                    })
+                    .map_err(|e| e.to_string())
+            }),
+            parse: Box::new(move |it| {
+                ch_adapter_workbuddy::parse_session(
+                    &root_for_parse,
+                    it.file_path.as_deref().unwrap_or_default(),
+                )
+                .map_err(|e| e.to_string())
+            }),
+        });
+    }
     out
 }
 
@@ -930,6 +1049,7 @@ fn auto_sync_inner_with(
         ("codex", (0, 0)),
         ("deepseek", (0, 0)),
         ("sun", (0, 0)),
+        ("workbuddy", (0, 0)),
     ]
     .into_iter()
     .collect();
@@ -1947,6 +2067,219 @@ mod dsh_ext_tests {
             .map(|(_, sid)| sid)
             .collect();
         assert_eq!(sun, vec!["20261107-01native".to_string()]);
+    }
+}
+
+/// WorkBuddy 接入 auto_sync：文件模式导入与幂等、索引库标题 / 软删除 / 改名传播、根目录解析。
+#[cfg(test)]
+mod workbuddy_tests {
+    use super::*;
+    use ch_daemon::{DaemonState, DaemonStateConfig};
+
+    /// 一条 WorkBuddy 会话行的时间基准（Unix 毫秒）。
+    const TS: i64 = 1_797_215_279_838;
+
+    /// 清掉会让 WorkBuddy 根目录偏离临时 HOME 的环境变量（防本机环境泄漏进测试）。
+    fn clear_workbuddy_env() {
+        for key in [
+            "WORKBUDDY_CONFIG_DIR",
+            "CODEBUDDY_CONFIG_DIR",
+            "WORKBUDDY_DATA_FOLDER_NAME",
+        ] {
+            std::env::remove_var(key);
+        }
+    }
+
+    /// 在临时 HOME 下写一条 WorkBuddy 会话（真实行形态，内容脱敏）。
+    /// `ai_title` 为 None 时文件里没有标题行。
+    fn write_workbuddy_session(home: &std::path::Path, id: &str, ai_title: Option<&str>) {
+        let dir = home.join(".workbuddy/projects/Users-me-proj");
+        std::fs::create_dir_all(&dir).expect("mkdir failed");
+        let mut lines = vec![format!(
+            concat!(
+                r#"{{"id":"m1-{id}","timestamp":{TS},"type":"message","role":"user","content":["#,
+                r#"{{"type":"input_text","text":"<system-reminder data-role=\"user-context\">\n环境上下文\n</system-reminder>"}},"#,
+                r#"{{"type":"input_text","text":"<user_query>提问 {id}</user_query>"}}],"#,
+                r#""sessionId":"{id}","cwd":"/Users/me/proj"}}"#
+            ),
+            id = id,
+            TS = TS
+        )];
+        lines.push(format!(
+            r#"{{"id":"a1-{id}","timestamp":{},"type":"message","role":"assistant","content":[{{"type":"output_text","text":"回复 {id}"}}],"sessionId":"{id}"}}"#,
+            TS + 1000
+        ));
+        if let Some(t) = ai_title {
+            lines.push(format!(
+                r#"{{"id":"t1-{id}","timestamp":{},"type":"ai-title","aiTitle":"{t}","sessionId":"{id}"}}"#,
+                TS + 2000
+            ));
+        }
+        std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n")).expect("write failed");
+    }
+
+    fn conv_by_source(state: &DaemonState, sid: &str) -> ch_domain::Conversation {
+        let repo = state.repo.lock().expect("repo lock");
+        repo.find_conversation_by_source("prov_workbuddy", sid)
+            .expect("query failed")
+            .unwrap_or_else(|| panic!("conversation {sid} should exist"))
+    }
+
+    #[test]
+    fn auto_sync_workbuddy_imports_and_is_idempotent() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        clear_workbuddy_env();
+        let data = tempfile::TempDir::new().expect("tempdir failed");
+        let state = DaemonState::open(DaemonStateConfig {
+            data_dir: data.path().to_path_buf(),
+            ..Default::default()
+        })
+        .expect("state open");
+
+        // 没有索引库：标题退回文件内 ai-title，再退回首条用户正文
+        write_workbuddy_session(home.path(), "wb-titled", Some("文件里的 AI 标题"));
+        write_workbuddy_session(home.path(), "wb-untitled", None);
+
+        let v1 = auto_sync_inner(&state, None).expect("sync");
+        assert_eq!(v1.get("workbuddy_imported"), Some(&serde_json::json!(2)));
+        assert_eq!(v1.get("workbuddy_skipped"), Some(&serde_json::json!(0)));
+        assert_eq!(
+            conv_by_source(&state, "wb-titled").title.as_deref(),
+            Some("文件里的 AI 标题")
+        );
+        assert_eq!(
+            conv_by_source(&state, "wb-untitled").title.as_deref(),
+            Some("提问 wb-untitled"),
+            "无标题时取首条用户正文（提醒块已剥掉）"
+        );
+
+        // 幂等：重跑无新增
+        let v2 = auto_sync_inner(&state, None).expect("sync 2");
+        assert_eq!(v2.get("workbuddy_imported"), Some(&serde_json::json!(0)));
+        assert_eq!(v2.get("workbuddy_skipped"), Some(&serde_json::json!(2)));
+
+        // 列表口径：两条都已导入
+        let ictx = import_ctx(&state);
+        let sessions = ch_adapter_workbuddy::discover_sessions(home.path().join(".workbuddy"))
+            .expect("discover");
+        assert_eq!(sessions.len(), 2);
+        assert!(sessions.iter().all(|s| imported_flag(
+            &ictx,
+            "prov_workbuddy",
+            &s.session_id,
+            s.mtime_ms
+        )));
+    }
+
+    #[test]
+    fn auto_sync_workbuddy_follows_index_title_and_rename() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        clear_workbuddy_env();
+        let data = tempfile::TempDir::new().expect("tempdir failed");
+        let state = DaemonState::open(DaemonStateConfig {
+            data_dir: data.path().to_path_buf(),
+            ..Default::default()
+        })
+        .expect("state open");
+
+        // A：文件内标题与索引库标题不同；B：转录还在，但 WorkBuddy 侧已删除
+        write_workbuddy_session(home.path(), "wb-a", Some("文件里的 AI 标题"));
+        write_workbuddy_session(home.path(), "wb-deleted", None);
+        ch_adapter_workbuddy::test_support::write_index(
+            &home.path().join(".workbuddy"),
+            "('wb-a','/Users/me/proj','u','索引库标题',NULL,NULL,1,1,NULL,'local'),('wb-deleted','/Users/me/proj','u','已删会话',NULL,NULL,1,1,1791874668650,'local')",
+        );
+
+        let v1 = auto_sync_inner(&state, None).expect("sync");
+        assert_eq!(
+            v1.get("workbuddy_imported"),
+            Some(&serde_json::json!(1)),
+            "已删除的会话不导入"
+        );
+        let conv_a = conv_by_source(&state, "wb-a");
+        assert_eq!(
+            conv_a.title.as_deref(),
+            Some("索引库标题"),
+            "索引库标题优先于文件内标题"
+        );
+
+        // 用户在 threadock 里自定义了标题
+        {
+            let repo = state.repo.lock().expect("repo lock");
+            repo.set_user_title(&conv_a.id, Some("我的名字"))
+                .expect("set user title");
+        }
+
+        // 源侧改名：只动索引库，转录文件 mtime 不变 → 走「跳过重解析」分支的 title sync
+        ch_adapter_workbuddy::test_support::exec_index(
+            &home.path().join(".workbuddy"),
+            "UPDATE sessions SET custom_title = 'WorkBuddy 里改的名' WHERE id = 'wb-a';",
+        );
+
+        let v2 = auto_sync_inner(&state, None).expect("sync 2");
+        assert_eq!(
+            v2.get("workbuddy_imported"),
+            Some(&serde_json::json!(0)),
+            "转录未变不应重导入"
+        );
+        assert_eq!(v2.get("workbuddy_skipped"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            v2.get("titles_synced"),
+            Some(&serde_json::json!(1)),
+            "索引库改名应传播"
+        );
+        let conv_a2 = conv_by_source(&state, "wb-a");
+        assert_eq!(conv_a2.title.as_deref(), Some("WorkBuddy 里改的名"));
+        assert_eq!(
+            conv_a2.user_title.as_deref(),
+            Some("我的名字"),
+            "threadock 侧自定义标题保留"
+        );
+        assert_eq!(conv_a2.effective_title(), "我的名字");
+    }
+
+    #[test]
+    fn workbuddy_root_resolution_order() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        clear_workbuddy_env();
+        let base = home.path().to_string_lossy().into_owned();
+
+        assert_eq!(
+            workbuddy_root(&base),
+            format!("{base}/.workbuddy"),
+            "缺省 ~/.workbuddy"
+        );
+        assert_eq!(
+            workbuddy_home().expect("home"),
+            format!("{base}/.workbuddy")
+        );
+        std::env::set_var("WORKBUDDY_DATA_FOLDER_NAME", "wb-alt");
+        assert_eq!(
+            workbuddy_root(&base),
+            format!("{base}/wb-alt"),
+            "目录名可改"
+        );
+        std::env::set_var("CODEBUDDY_CONFIG_DIR", "/tmp/cb");
+        assert_eq!(
+            workbuddy_root(&base),
+            "/tmp/cb",
+            "CODEBUDDY_CONFIG_DIR 次之"
+        );
+        std::env::set_var("WORKBUDDY_CONFIG_DIR", "  /tmp/wb  ");
+        assert_eq!(
+            workbuddy_root(&base),
+            "/tmp/wb",
+            "WORKBUDDY_CONFIG_DIR 最高，且两端空白忽略"
+        );
+        std::env::set_var("WORKBUDDY_CONFIG_DIR", "   ");
+        assert_eq!(workbuddy_root(&base), "/tmp/cb", "空白值视为未设置");
+        clear_workbuddy_env();
     }
 }
 

@@ -736,6 +736,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ch-adapter-workbuddy"
+version = "1.8.0"
+dependencies = [
+ "ch-adapter-sdk",
+ "ch-domain",
+ "ch-normalization",
+ "rusqlite",
+ "serde_json",
+ "thiserror 1.0.69",
+ "time",
+]
+
+[[package]]
 name = "ch-adapter-zcode"
 version = "1.8.0"
 dependencies = [
@@ -5137,6 +5150,7 @@ dependencies = [
  "ch-adapter-markdown",
  "ch-adapter-minimax",
  "ch-adapter-sun-harness",
+ "ch-adapter-workbuddy",
  "ch-adapter-zcode",
  "ch-audit",
  "ch-backup",
