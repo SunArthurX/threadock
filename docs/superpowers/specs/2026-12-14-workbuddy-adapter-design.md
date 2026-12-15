@@ -1,6 +1,6 @@
 # WorkBuddy 接入设计（threadock 新增只读来源）
 
-日期：2026-12-14 · 状态：待用户审阅（设计已在会话中呈现，并按用户指示收窄范围）· 发版：未定
+日期：2026-12-14 · 状态：已实施（2026-12-15，分支 `feature/workbuddy-adapter`，未合并、未发版；实施与设计的差异见实施计划末尾的「实施偏离记录」）· 发版：未定
 
 ## 背景与目标
 
@@ -116,9 +116,9 @@ auto_sync 的「源侧改名传播」只对索引库给出的标题生效。索�
 
 ## §3 threadock 接线清单
 
-1. **新 crate** `crates/adapter-workbuddy`（包名 `ch-adapter-workbuddy`）：单文件 `lib.rs`，
+1. **新 crate** `crates/adapter-workbuddy`（包名 `ch-adapter-workbuddy`）：两份职责分明的文件（`lib.rs` 解析转录，`index.rs` 读索引库并负责发现层），
    入口 `discover_sessions` / `parse_session`，错误类型 `WorkBuddyError { Io, NotFound, Empty }`；
-   依赖 ch-domain / ch-normalization / thiserror / serde / serde_json / time / rusqlite
+   依赖 ch-adapter-sdk / ch-domain / ch-normalization / thiserror / serde_json / time / rusqlite
    （bundled，同 ZCode、Cursor 适配器）；加入根 `Cargo.toml` 的 members
 2. **`crates/domain/src/lib.rs`**：`Provider::Workbuddy`（字符串 `"workbuddy"`）追加到枚举末尾，
    `as_str` / `from_str` 双向映射，加入 roundtrip 测试列表

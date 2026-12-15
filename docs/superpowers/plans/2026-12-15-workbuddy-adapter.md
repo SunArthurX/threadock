@@ -2686,3 +2686,56 @@ Expected: 工作树干净（冒烟若产生了未跟踪文件，逐个确认是�
 - `scripts/precheck.sh lint` 6 项全过；两个 Rust workspace 与前端的测试全绿。
 - 本机真实数据回归通过，`tauri dev` 冒烟的库内数据符合预期（或如实汇报哪一步没验到）。
 - **不做**：合并到 `master`、推送、打 tag、发版——这些需要用户另行确认。
+
+## 实施偏离记录（2026-12-15）
+
+实施中，计划里的代码有若干处无法原样编译或无法通过自己的测试，由实现者做了最小修正，并经逐任务审查核实。**以提交的代码为准**，本节记录与上文计划的差异，供后续维护对照。
+
+### Task 2（`810ea9b`）
+
+- `ms_to_ts`：`OffsetDateTime::from_unix_timestamp_nanos` 的入参是 `i128`，改为 `i128::from(ms.saturating_mul(1_000_000))`。
+- `find_tag_open`：补显式生命周期 `<'a>`（返回的标签借用自入参切片）。
+- `on_reasoning`：rawContent 的选取改为 `.filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).or_else(|| rec.get("content"))`，语义不变。
+- `split_reminders`：计划代码会把 `</system-reminder>` 结束标签漏进正文（`tag_span` 返回的是结束标签的起点）。改为消耗结束标签后再推进游标。
+- `parse_file`：加了过渡性的 `#[allow(dead_code)]`，Task 4 的 `parse_session` 成为首个非测试调用方后已移除。
+- 若干 pedantic clippy 修整（or-pattern 嵌套、match guard、`then_some`、`push`、`#[must_use]`）。
+
+### Task 3（`ffd4481`）
+
+- 顺带落地 Task 2 审查的两条遗留：修正 `tag_span` 的文档注释（返回的是结束标签的起点）；补 `<automation_system_reminder>` 剥离与「后发 `ai-title` 覆盖先发」两个测试。
+
+### Task 4（`0e35096`）
+
+- `session_index`：rusqlite 0.31 的 `Rows` 没有标准 `Iterator` 实现，`rows.flatten()` 改为 `while let Ok(Some(row)) = rows.next()`（遇行错误即止，保留已读部分）。
+- `session_file` 夹具加 `#[must_use]`。
+- 修复计划里 Task 3 `on_result` 的缺陷：配对成功后不清 `pending`，同一 `callId` 的第二条结果会二次合并（输出被覆盖，先前的 `status` / `error` 残留）。改为合并成功后 `pending.remove`（先到者胜，与孤立结果的忽略规则一致）并补测试。本机真实数据没有重复的结果行，属防御性加固。
+
+### Task 5（`4b3b777`）与 Task 6（`0af2737`）
+
+- 命令注册在 Task 6，所以 Task 5 的两条命令与 `workbuddy_home` 暂为死代码：两条命令加 `#[expect(dead_code)]`、`workbuddy_home` 加 `#[allow(dead_code)]`，Task 6 注册后已全部移除。
+
+### Task 9（`63ed4a6`）
+
+- 核对命令 `grep -c "WorkBuddy"` 期望 5 有误：「Adapters」一行按计划用小写 `workbuddy`（crate 名），区分大小写只能数到 4，`grep -ci` 为 5。编辑内容与计划一致。
+
+### 测试计数
+
+- 计划各 Step 里的测试数按原计划累计；实际因顺带补测而更多。最终：适配器 crate 24 通过 / 1 ignored，应用层 54 通过 / 10 ignored，前端 442 通过。
+
+### 审查遗留，已在收尾提交 `test(workbuddy): 审查遗留……` 里处理
+
+- 发现层排序加确定性平手规则（mtime 相同按 `session_id` 升序）。
+- 补「索引库没有 `sessions` 表」的降级测试。
+- 补「索引标题导入后索引库不可读 → 已存标题不被刷回」的回归测试。
+
+### 审查遗留，按现状接受
+
+- `tag_span` 以首个 `>` 定位起始标签的结束，属性值内含 `>` 会截断（真实数据不出现）。
+- `for_each_line` 对超过 2 MB 的行先整行读入再跳过（限制的是解析，不是峰值内存）。
+- 应用层的 `write_workbuddy_session` 与适配器的 `session_file` 是两份手工维护的会话行形态（计划如此；索引库夹具已单源）。
+- `clear_workbuddy_env` 清掉机器上的 WorkBuddy 环境变量后不恢复（与既有 `SUN_HOME` 测试的做法一致）。
+- journey 测试对 `thinking` / `system_block` 只断言存在。
+
+### 真实数据观察（不在本次范围）
+
+- 本机转录里出现了 spec 未覆盖的新行类型 `goal-result`（目标达成说明，约 1 KB 文本）与 `model-usage`（用量统计），目前按未知行类型忽略。
