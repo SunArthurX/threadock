@@ -22,6 +22,25 @@ pub const TASK_NOTE: &str = r#"{"id":"n1","timestamp":1797215288000,"type":"mess
 /// 被用户打断的助手消息（status=incomplete）。
 pub const ASSISTANT_INTERRUPTED: &str = r#"{"id":"a9","parentId":"m1","timestamp":1797215290000,"type":"message","role":"assistant","status":"incomplete","providerData":{"agent":"cli","error":{"message":"Interrupted by user","isNetworkError":false,"isStreamTimeout":false,"isRetryable":false}},"content":[{"type":"output_text","text":"Interrupted by user"}],"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
 
+/// Bash 调用与结果（按 callId 配对）。
+pub const BASH_CALL: &str = r#"{"id":"c1","parentId":"a1","timestamp":1797215284713,"type":"function_call","providerData":{"model":"hy4-flash-free"},"callId":"call_bash","name":"Bash","arguments":"{\"command\":\"git status --short\",\"description\":\"看状态\"}","sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+pub const BASH_RESULT: &str = r#"{"id":"x1","parentId":"c1","timestamp":1797215284802,"type":"function_call_result","name":"Bash","callId":"call_bash","status":"completed","output":{"type":"text","text":" M src/lib.rs"},"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+
+/// Edit 调用与结果（结果带 toolResult.title）。
+pub const EDIT_CALL: &str = r#"{"id":"c2","parentId":"x1","timestamp":1797215284900,"type":"function_call","callId":"call_edit","name":"Edit","arguments":"{\"file_path\":\"/Users/me/proj/src/lib.rs\",\"old_string\":\"fn a(){}\",\"new_string\":\"fn b(){}\"}","sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+pub const EDIT_RESULT: &str = r#"{"id":"x2","parentId":"c2","timestamp":1797215284950,"type":"function_call_result","name":"Edit","callId":"call_edit","status":"completed","output":{"type":"text","text":"The file has been updated."},"providerData":{"toolResult":{"title":"Made 1 replacement"}},"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+
+/// 孤立结果：没有配对的调用。
+pub const ORPHAN_RESULT: &str = r#"{"id":"x9","parentId":"c2","timestamp":1797215284960,"type":"function_call_result","name":"Read","callId":"call_orphan","status":"completed","output":{"type":"text","text":"?"},"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+
+/// MCP / 插件工具的延迟执行包装；结果未完成（数组形态 output + error）。
+pub const DEFER_CALL: &str = r#"{"id":"c3","parentId":"x2","timestamp":1797215285000,"type":"function_call","callId":"call_defer","name":"DeferExecuteTool","arguments":"{\"toolName\":\"list_installed_plugins\",\"params\":{}}","sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+pub const DEFER_RESULT: &str = r#"{"id":"x3","parentId":"c3","timestamp":1797215285100,"type":"function_call_result","name":"DeferExecuteTool","callId":"call_defer","status":"incomplete","output":[{"type":"input_text","text":"cancelled"}],"providerData":{"toolResult":{"error":{"message":"cancelled by user"}}},"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+
+/// Read 调用与结果。
+pub const READ_CALL: &str = r#"{"id":"c4","parentId":"x3","timestamp":1797215285200,"type":"function_call","callId":"call_read","name":"Read","arguments":"{\"file_path\":\"/Users/me/proj/b.rs\",\"limit\":20}","sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+pub const READ_RESULT: &str = r#"{"id":"x4","parentId":"c4","timestamp":1797215285250,"type":"function_call_result","name":"Read","callId":"call_read","status":"completed","output":{"type":"text","text":"fn b(){}"},"sessionId":"wb-1","cwd":"/Users/me/proj"}"#;
+
 /// 在 `<projects>/<cwd 编码>/` 下写一条会话，返回文件路径。
 #[must_use]
 pub fn write_session(projects: &Path, id: &str, lines: &[&str]) -> PathBuf {

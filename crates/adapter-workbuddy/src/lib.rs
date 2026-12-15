@@ -26,6 +26,7 @@ pub mod test_support;
 use ch_domain::{EventType, Provider, Role};
 use ch_normalization::{RawConversation, RawEvent, RawMessage};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
 use thiserror::Error;
@@ -85,9 +86,13 @@ struct Parser {
     /// 首行 `timestamp`（Unix 毫秒）。
     started_ms: Option<i64>,
     messages: Vec<RawMessage>,
+    /// 工具事件（按行序）。
+    events: Vec<RawEvent>,
     /// 高保真上下文事件（thinking / system_block）：单独收集、最后整体追加，
     /// 让重导时存量事件序号稳定。
     context_events: Vec<RawEvent>,
+    /// callId → `events` 下标（结果到达时并入）。
+    pending: HashMap<String, usize>,
 }
 
 impl Parser {
@@ -110,6 +115,8 @@ impl Parser {
                 _ => {}
             },
             "reasoning" => self.on_reasoning(rec, ts),
+            "function_call" => self.on_call(rec, ts),
+            "function_call_result" => self.on_result(rec),
             "ai-title" => {
                 // ai-title 行后发覆盖先发
                 if let Some(t) = nonblank_str(rec, "aiTitle") {
@@ -212,17 +219,80 @@ impl Parser {
         });
     }
 
-    fn into_conversation(self, session_id: String) -> AdapterResult<RawConversation> {
+    /// 工具调用 → 一个事件，按 `callId` 暂存等结果配对。
+    fn on_call(&mut self, rec: &Value, ts: Option<OffsetDateTime>) {
+        let name = rec.get("name").and_then(Value::as_str).unwrap_or("tool");
+        let args = parse_args(rec.get("arguments"));
+        let (event_type, summary, extra) = tool_event(name, &args);
+        let mut payload = serde_json::json!({ "tool": name, "input": args });
+        if let Some((key, value)) = extra {
+            payload[key] = value;
+        }
+        let idx = self.events.len();
+        self.events.push(RawEvent {
+            event_type,
+            summary: Some(summary),
+            payload_json: Some(payload),
+            source_event_id: line_id(rec),
+            created_at: ts,
+        });
+        if let Some(call_id) = nonblank_str(rec, "callId") {
+            self.pending.insert(call_id, idx);
+        }
+    }
+
+    /// 工具结果按 `callId` 并入调用事件；孤立的（没有配对的调用）忽略。
+    fn on_result(&mut self, rec: &Value) {
+        let Some(call_id) = nonblank_str(rec, "callId") else {
+            return;
+        };
+        let Some(&idx) = self.pending.get(&call_id) else {
+            return;
+        };
+        let Some(ev) = self.events.get_mut(idx) else {
+            return;
+        };
+        let Some(payload) = ev.payload_json.as_mut().and_then(Value::as_object_mut) else {
+            return;
+        };
+        payload.insert(
+            "output".into(),
+            Value::String(output_text(rec.get("output"))),
+        );
+        let status = rec
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("completed");
+        if status != "completed" {
+            payload.insert("status".into(), Value::String(status.to_string()));
+            if let Some(err) = rec
+                .pointer("/providerData/toolResult/error")
+                .filter(|e| !e.is_null())
+            {
+                payload.insert("error".into(), err.clone());
+            }
+        }
+        ev.event_type = match ev.event_type {
+            EventType::CommandStarted => EventType::CommandCompleted,
+            EventType::ToolCallStarted => EventType::ToolCallCompleted,
+            other => other,
+        };
+    }
+
+    fn into_conversation(mut self, session_id: String) -> AdapterResult<RawConversation> {
         if self.messages.is_empty() {
             return Err(WorkBuddyError::Empty(session_id));
         }
+        // 上下文事件追加在工具事件之后（保证存量事件序号稳定）
+        self.events.append(&mut self.context_events);
         // 标题兜底：首条用户正文前 60 字
         let Parser {
             file_title,
             model,
             started_ms,
             messages,
-            context_events,
+            events,
+            ..
         } = self;
         let title = file_title.or_else(|| {
             messages
@@ -238,7 +308,7 @@ impl Parser {
             model,
             started_at: started_ms.and_then(ms_to_ts),
             messages,
-            events: context_events,
+            events,
             source_parent_id: None,
         })
     }
@@ -349,8 +419,8 @@ fn user_query_or_whole(text: &str) -> String {
     body.trim().to_string()
 }
 
-/// `<tag …>…</tag>` 的（正文起始偏移，整段结束偏移，含结束标签）。
-/// 起始标签没有对应的结束标签时，整段延伸到文本末尾。
+/// `<tag …>` 的（正文起始偏移，`</tag>` 的起始偏移）。
+/// 起始标签没有对应的结束标签时，第二个偏移是文本末尾。
 fn tag_span(text: &str, open_at: usize, tag: &str) -> (usize, usize) {
     let body_start = text[open_at..]
         .find('>')
@@ -418,6 +488,97 @@ fn image_attachments(content: Option<&Value>, body: &mut String) -> Vec<Value> {
     out
 }
 
+/// `arguments`（JSON 字符串）→ 解析后的值；不是合法 JSON 时原字符串放入。
+fn parse_args(v: Option<&Value>) -> Value {
+    match v {
+        Some(Value::String(s)) => {
+            serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone()))
+        }
+        Some(Value::Object(o)) => Value::Object(o.clone()),
+        Some(Value::Null) | None => serde_json::json!({}),
+        Some(other) => other.clone(),
+    }
+}
+
+/// 工具调用 →（事件类型，摘要，额外 payload 键）。
+/// payload 键名对齐前端读取的键：入参 `input`、命令 `cmd`。
+fn tool_event(name: &str, args: &Value) -> (EventType, String, Option<(&'static str, Value)>) {
+    let arg = |key: &str| args.get(key).and_then(Value::as_str);
+    match name {
+        "Bash" => {
+            let cmd = arg("command").unwrap_or("");
+            let first = cmd.lines().next().unwrap_or_default().trim();
+            let summary = if first.is_empty() {
+                "（空命令）".to_string()
+            } else {
+                truncate_chars(first, 120)
+            };
+            (
+                EventType::CommandStarted,
+                summary,
+                Some(("cmd", Value::String(cmd.to_string()))),
+            )
+        }
+        "Read" => file_tool(EventType::FileRead, "读取", arg("file_path")),
+        "Write" => file_tool(EventType::FileCreated, "写入", arg("file_path")),
+        "Edit" => file_tool(EventType::FileUpdated, "修改", arg("file_path")),
+        _ => {
+            const SUBJECT_KEYS: &[&str] = &[
+                "query", "url", "pattern", "skill", "toolName", "subject", "task_id",
+            ];
+            let subject = SUBJECT_KEYS
+                .iter()
+                .copied()
+                .find_map(|k| arg(k).filter(|s| !s.trim().is_empty()));
+            let summary = match subject {
+                Some(s) => format!("调用 {name}: {}", truncate_chars(s.trim(), 80)),
+                None => format!("调用 {name}"),
+            };
+            (EventType::ToolCallStarted, summary, None)
+        }
+    }
+}
+
+fn file_tool(
+    event_type: EventType,
+    verb: &str,
+    path: Option<&str>,
+) -> (EventType, String, Option<(&'static str, Value)>) {
+    let path = path.unwrap_or_default();
+    let summary = if path.is_empty() {
+        verb.to_string()
+    } else {
+        format!("{verb} {}", truncate_chars(path, 80))
+    };
+    (event_type, summary, None)
+}
+
+/// 工具结果 `output` → 文本：`{text}`、字符串、`[{text}]` 块按序换行拼接。
+fn output_text(output: Option<&Value>) -> String {
+    match output {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(o)) => o
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(s) => s.clone(),
+                other => other
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(other) if !other.is_null() => other.to_string(),
+        _ => String::new(),
+    }
+}
+
 fn system_block(
     text: &str,
     kind: &str,
@@ -462,7 +623,9 @@ fn truncate_chars(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        AI_TITLE, ASSISTANT, ASSISTANT_INTERRUPTED, TASK_NOTE, THINKING, USER_TURN,
+        AI_TITLE, ASSISTANT, ASSISTANT_INTERRUPTED, BASH_CALL, BASH_RESULT, DEFER_CALL,
+        DEFER_RESULT, EDIT_CALL, EDIT_RESULT, ORPHAN_RESULT, READ_CALL, READ_RESULT, TASK_NOTE,
+        THINKING, USER_TURN,
     };
     use super::*;
 
@@ -716,5 +879,191 @@ mod tests {
         assert_eq!(normalized.messages.len(), 2);
         assert_eq!(normalized.conversation.provider, Provider::Workbuddy);
         assert!(normalized.conversation.title.is_some());
+    }
+
+    #[test]
+    fn tool_calls_pair_with_results() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let raw = parse_lines(
+            dir.path(),
+            &[
+                USER_TURN,
+                THINKING,
+                BASH_CALL,
+                BASH_RESULT,
+                EDIT_CALL,
+                EDIT_RESULT,
+                ORPHAN_RESULT,
+                DEFER_CALL,
+                DEFER_RESULT,
+                READ_CALL,
+                READ_RESULT,
+                ASSISTANT,
+            ],
+        );
+
+        // 事件顺序：4 个工具事件按行序在前，上下文事件（2 个提醒块 + thinking）追加在末尾
+        assert_eq!(raw.events.len(), 7);
+        assert_eq!(
+            raw.events[0].event_type,
+            EventType::CommandCompleted,
+            "配对后升格 Completed"
+        );
+        assert_eq!(raw.events[0].summary.as_deref(), Some("git status --short"));
+        assert_eq!(raw.events[0].source_event_id.as_deref(), Some("c1"));
+        let bash = raw.events[0].payload_json.as_ref();
+        assert_eq!(str_of(bash, "/tool").as_deref(), Some("Bash"));
+        assert_eq!(str_of(bash, "/cmd").as_deref(), Some("git status --short"));
+        assert_eq!(str_of(bash, "/output").as_deref(), Some(" M src/lib.rs"));
+        assert_eq!(
+            str_of(bash, "/input/description").as_deref(),
+            Some("看状态"),
+            "入参整体进 input"
+        );
+
+        assert_eq!(raw.events[1].event_type, EventType::FileUpdated);
+        assert_eq!(
+            raw.events[1].summary.as_deref(),
+            Some("修改 /Users/me/proj/src/lib.rs")
+        );
+        assert_eq!(
+            str_of(raw.events[1].payload_json.as_ref(), "/output").as_deref(),
+            Some("The file has been updated.")
+        );
+
+        assert_eq!(
+            raw.events[2].event_type,
+            EventType::ToolCallCompleted,
+            "泛化工具配对后升格 Completed"
+        );
+        assert_eq!(
+            raw.events[2].summary.as_deref(),
+            Some("调用 DeferExecuteTool: list_installed_plugins"),
+            "摘要取内层工具名"
+        );
+        let defer = raw.events[2].payload_json.as_ref();
+        assert_eq!(
+            str_of(defer, "/output").as_deref(),
+            Some("cancelled"),
+            "数组形态的 output 取各块 text"
+        );
+        assert_eq!(
+            str_of(defer, "/status").as_deref(),
+            Some("incomplete"),
+            "未完成的结果带状态"
+        );
+        assert_eq!(
+            str_of(defer, "/error/message").as_deref(),
+            Some("cancelled by user")
+        );
+
+        assert_eq!(raw.events[3].event_type, EventType::FileRead);
+        assert_eq!(
+            raw.events[3].summary.as_deref(),
+            Some("读取 /Users/me/proj/b.rs")
+        );
+        assert_eq!(raw.events[4].event_type, EventType::SystemBlock);
+        assert_eq!(raw.events[5].event_type, EventType::SystemBlock);
+        assert_eq!(raw.events[6].event_type, EventType::Thinking);
+
+        // 孤立结果（没有配对的调用）忽略
+        assert!(raw
+            .events
+            .iter()
+            .all(|e| str_of(e.payload_json.as_ref(), "/output").as_deref() != Some("?")));
+    }
+
+    #[test]
+    fn generic_tool_summary_and_unpaired_calls() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let no_subject = r#"{"id":"c9","timestamp":1797215286000,"type":"function_call","callId":"call_w","name":"widget_guidelines","arguments":"{\"modules\":[\"charts\"]}","sessionId":"wb-1"}"#;
+        let empty_bash = r#"{"id":"c8","timestamp":1797215286100,"type":"function_call","callId":"call_empty","name":"Bash","arguments":"{\"command\":\"\"}","sessionId":"wb-1"}"#;
+        let unparsable_args = r#"{"id":"c7","timestamp":1797215286200,"type":"function_call","callId":"call_r","name":"Read","arguments":"not json","sessionId":"wb-1"}"#;
+        let raw = parse_lines(
+            dir.path(),
+            &[
+                USER_TURN,
+                no_subject,
+                empty_bash,
+                unparsable_args,
+                ASSISTANT,
+            ],
+        );
+
+        // 都没有结果：类型保持不变
+        assert_eq!(raw.events.len(), 5, "3 个工具事件 + 2 个提醒块");
+        assert_eq!(raw.events[0].event_type, EventType::ToolCallStarted);
+        assert_eq!(
+            raw.events[0].summary.as_deref(),
+            Some("调用 widget_guidelines"),
+            "没有可展示的入参时只有工具名"
+        );
+        assert_eq!(raw.events[1].event_type, EventType::CommandStarted);
+        assert_eq!(raw.events[1].summary.as_deref(), Some("（空命令）"));
+        assert_eq!(raw.events[2].event_type, EventType::FileRead);
+        assert_eq!(
+            raw.events[2]
+                .payload_json
+                .as_ref()
+                .and_then(|p| p.get("input")),
+            Some(&Value::String("not json".to_string())),
+            "arguments 不是合法 JSON 时原字符串进 input"
+        );
+    }
+
+    /// 全保真：工具输出不截断（长输出原样入库）。
+    #[test]
+    fn tool_output_is_not_truncated() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let long_output = "x".repeat(10_000);
+        let call = r#"{"id":"c1","timestamp":1797215284713,"type":"function_call","callId":"call_big","name":"Bash","arguments":"{\"command\":\"big\"}","sessionId":"wb-1"}"#;
+        let result = format!(
+            r#"{{"id":"x1","timestamp":1797215284802,"type":"function_call_result","name":"Bash","callId":"call_big","status":"completed","output":{{"type":"text","text":"{long_output}"}},"sessionId":"wb-1"}}"#
+        );
+        let raw = parse_lines(dir.path(), &[USER_TURN, call, result.as_str(), ASSISTANT]);
+        let out = raw.events[0]
+            .payload_json
+            .as_ref()
+            .and_then(|p| p.get("output"))
+            .and_then(Value::as_str)
+            .expect("output");
+        assert_eq!(out.len(), 10_000, "长输出应全量保留，不截断");
+    }
+
+    /// 提醒标签之二：automation_system_reminder 同样剥出为 SystemBlock 事件。
+    #[test]
+    fn automation_system_reminder_is_stripped_as_system_block() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let line = r#"{"id":"m1","timestamp":1797215279838,"type":"message","role":"user","content":[{"type":"input_text","text":"<automation_system_reminder>\n定时任务到点了\n</automation_system_reminder><user_query>继续刚才的事</user_query>"}],"sessionId":"wb-1"}"#;
+        let raw = parse_lines(dir.path(), &[line, ASSISTANT]);
+
+        // 块从正文剥出，提问保留
+        assert_eq!(raw.messages[0].text.as_deref(), Some("继续刚才的事"));
+        assert_eq!(raw.events.len(), 1);
+        assert_eq!(raw.events[0].event_type, EventType::SystemBlock);
+        assert_eq!(
+            str_of(raw.events[0].payload_json.as_ref(), "/kind").as_deref(),
+            Some("system-reminder")
+        );
+        assert!(
+            str_of(raw.events[0].payload_json.as_ref(), "/block")
+                .unwrap_or_default()
+                .starts_with("<automation_system_reminder>"),
+            "块原文保留（含标签）"
+        );
+    }
+
+    /// 文件内的 ai-title 行：后发覆盖先发。
+    #[test]
+    fn later_ai_title_overrides_earlier() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let first = r#"{"id":"t1","timestamp":1797215280408,"type":"ai-title","aiTitle":"旧标题","sessionId":"wb-1"}"#;
+        let second = r#"{"id":"t2","timestamp":1797215281408,"type":"ai-title","aiTitle":"新标题","sessionId":"wb-1"}"#;
+        let raw = parse_lines(dir.path(), &[USER_TURN, first, second, ASSISTANT]);
+        assert_eq!(
+            raw.title.as_deref(),
+            Some("新标题"),
+            "后发的 ai-title 覆盖先发的"
+        );
     }
 }
