@@ -103,7 +103,12 @@ pub fn discover_sessions(root: impl AsRef<Path>) -> AdapterResult<Vec<Discovered
             mtime_ms: mtime_of(&fs_meta),
         });
     }
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.mtime_ms.unwrap_or(0)));
+    sessions.sort_by(|a, b| {
+        b.mtime_ms
+            .unwrap_or(0)
+            .cmp(&a.mtime_ms.unwrap_or(0))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
     Ok(sessions)
 }
 
@@ -345,6 +350,65 @@ mod tests {
         let raw2 = crate::parse_session(dir.path(), &file).expect("parse");
         assert_eq!(raw2.title.as_deref(), Some("下载飞书知识库"));
         assert_eq!(discover_sessions(dir.path()).expect("discover").len(), 1);
+    }
+
+    #[test]
+    fn equal_mtimes_are_ordered_by_session_id() {
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        // 先建 id 较大的文件，再建 id 较小的：旧实现是 read_dir 顺序上的稳定排序，
+        // mtime 平手时结果取决于文件系统枚举顺序（本构造下创建序 ≠ id 序，能暴露非确定性）；
+        // 新实现保证平手按 session_id 升序。
+        let _ = session_file(dir.path(), "wb-2", None);
+        let _ = session_file(dir.path(), "wb-1", None);
+        // 把两个文件的 mtime 强制成同一固定毫秒（mtime_of 以毫秒返回），制造平手
+        let fixed =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_797_215_279_838);
+        for id in ["wb-1", "wb-2"] {
+            let f = std::fs::File::open(
+                dir.path()
+                    .join("projects")
+                    .join("Users-me-proj")
+                    .join(format!("{id}.jsonl")),
+            )
+            .expect("open session file");
+            f.set_modified(fixed).expect("set_modified failed");
+        }
+
+        let ids: Vec<String> = discover_sessions(dir.path())
+            .expect("discover")
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["wb-1".to_string(), "wb-2".to_string()],
+            "mtime 平手时按 session_id 升序，与创建顺序无关"
+        );
+    }
+
+    #[test]
+    fn index_without_sessions_table_degrades_to_file() {
+        // 库存在但没有 sessions 表（整体结构漂移 / 另作他用）：索引整体不可用，
+        // 退回纯文件模式——发现结果保留、标题取文件内 ai-title、title_from_index=false
+        let dir = tempfile::TempDir::new().expect("tempdir failed");
+        let file = session_file(dir.path(), "wb-1", Some(AI_TITLE));
+        exec_index(dir.path(), "CREATE TABLE other (x);");
+        assert!(
+            dir.path().join("workbuddy.db").exists(),
+            "exec_index 已建出合法的 SQLite 库"
+        );
+
+        let raw = crate::parse_session(dir.path(), &file).expect("parse");
+        assert_eq!(
+            raw.title.as_deref(),
+            Some("下载飞书知识库"),
+            "无 sessions 表时标题退回文件内 ai-title"
+        );
+
+        let found = discover_sessions(dir.path()).expect("discover");
+        assert_eq!(found.len(), 1, "转录不应因索引缺表而丢失");
+        assert!(!found[0].title_from_index, "标题不来自索引，不参与改名比对");
+        assert_eq!(found[0].title, "下载飞书知识库");
     }
 
     #[test]

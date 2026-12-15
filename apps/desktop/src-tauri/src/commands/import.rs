@@ -2239,6 +2239,80 @@ mod workbuddy_tests {
         assert_eq!(conv_a2.effective_title(), "我的名字");
     }
 
+    /// 索引库暂时不可读（被删 / 损坏）时，发现层标题兜底为文件内 ai-title；
+    /// 该兜底（title_from_index=false）绝不参与改名比对——否则会把用户在
+    /// WorkBuddy 里改过的名刷回成 AI 标题（反刷回规则，见 SourceSync discover 的门控）。
+    #[test]
+    fn auto_sync_workbuddy_keeps_stored_title_when_index_unreadable() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        clear_workbuddy_env();
+        let data = tempfile::TempDir::new().expect("tempdir failed");
+        let state = DaemonState::open(DaemonStateConfig {
+            data_dir: data.path().to_path_buf(),
+            ..Default::default()
+        })
+        .expect("state open");
+
+        let root = home.path().join(".workbuddy");
+        // 文件内 AI 标题 ≠ 索引库标题
+        write_workbuddy_session(home.path(), "wb-a", Some("文件里的 AI 标题"));
+        ch_adapter_workbuddy::test_support::write_index(
+            &root,
+            "('wb-a','/Users/me/proj','u','索引库标题',NULL,NULL,1,1,NULL,'local')",
+        );
+
+        // 1. 首次导入：取索引库标题
+        let v1 = auto_sync_inner(&state, None).expect("sync");
+        assert_eq!(v1.get("workbuddy_imported"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            conv_by_source(&state, "wb-a").title.as_deref(),
+            Some("索引库标题"),
+            "索引库标题优先于文件内标题"
+        );
+
+        // 2. 源侧改名仍生效（前置条件，与改名传播测试一致）
+        ch_adapter_workbuddy::test_support::exec_index(
+            &root,
+            "UPDATE sessions SET custom_title = 'WorkBuddy 里改的名' WHERE id = 'wb-a';",
+        );
+        let v2 = auto_sync_inner(&state, None).expect("sync 2");
+        assert_eq!(
+            v2.get("titles_synced"),
+            Some(&serde_json::json!(1)),
+            "索引库改名应传播"
+        );
+        assert_eq!(
+            conv_by_source(&state, "wb-a").title.as_deref(),
+            Some("WorkBuddy 里改的名")
+        );
+
+        // 3. 索引库变得不可读（删库）：转录 mtime 未变 → 跳过分支；
+        //    发现层标题退回文件内 ai-title，但 title_from_index=false → title: None
+        std::fs::remove_file(root.join("workbuddy.db")).expect("remove index");
+        let v3 = auto_sync_inner(&state, None).expect("sync 3");
+        assert_eq!(
+            v3.get("workbuddy_imported"),
+            Some(&serde_json::json!(0)),
+            "转录未变不应重导入"
+        );
+        assert_eq!(v3.get("workbuddy_skipped"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            v3.get("titles_synced"),
+            Some(&serde_json::json!(0)),
+            "索引不可读时兜底标题不得参与改名比对"
+        );
+
+        // 4. 关键断言：已存的改名仍在——若去掉 title_from_index 门控，
+        //    兜底 ai-title 会经 title sync 把库里标题覆盖回「文件里的 AI 标题」
+        assert_eq!(
+            conv_by_source(&state, "wb-a").title.as_deref(),
+            Some("WorkBuddy 里改的名"),
+            "索引不可读时已存标题不得被文件内 ai-title 刷回"
+        );
+    }
+
     #[test]
     fn workbuddy_root_resolution_order() {
         let _lock = HOME_LOCK.lock().expect("home lock");
