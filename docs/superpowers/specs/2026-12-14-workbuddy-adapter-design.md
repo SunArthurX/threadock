@@ -141,9 +141,9 @@ auto_sync 的「源侧改名传播」只对索引库给出的标题生效。索�
    `OverviewCards.tsx`（来源配色 `#f43f5e`，与现有 7 色不重复）、`ConversationList.tsx`
    （来源筛选 chips + 空态提示文案）、`App.tsx`（同步说明文案）、`ImportMenu.tsx`
    （`NewCount.workbuddy`）
-8. **`apps/desktop/src-tauri/Cargo.toml`** 加 `ch-adapter-workbuddy` 依赖；dev 依赖加
-   `rusqlite`（同版本，锁文件里已有），供应用层测试造索引库 fixture；两份 `Cargo.lock`
-   随构建刷新
+8. **`apps/desktop/src-tauri/Cargo.toml`** 加 `ch-adapter-workbuddy` 依赖；dev 依赖里再引一次并开
+   `test-support` feature，让应用层测试复用适配器里的索引库 fixture（夹具单源，不复制）；
+   两份 `Cargo.lock` 随构建刷新
 9. **`README.md` + `README.zh-CN.md`**：来源清单与适配器计数（9 → 10）
 
 **不改**：live-monitor、handoff、ops-metrics、export、storage、其它适配器。

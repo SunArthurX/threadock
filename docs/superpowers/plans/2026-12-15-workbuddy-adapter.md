@@ -18,6 +18,7 @@
 - **全保真**：工具输出、工具入参、思考、注入块一律不截断（只对事件「摘要」截断：命令首行 120 字、路径 / subject 80 字、上下文事件摘要 100 字）。
 - **事件 payload 中不出现 `unwrap()`**：工作区 clippy 带 `-W clippy::unwrap_used -D warnings`，测试里用 `expect` / `unwrap_or_default`。
 - **依赖**：rusqlite 写成 `rusqlite = { version = "0.31", features = ["bundled"] }`。前端用 npm，不用 pnpm。
+- **测试夹具单源**：会话行常量与索引库夹具只在适配器 crate 的 `test_support` 模块定义一份；应用层测试经它的 `test-support` feature 复用，不复制夹具代码。
 - **clippy 旗标（CI 同款，`scripts/precheck.sh` 的 `CLIPPY_FLAGS`）**：`-D warnings -A unknown_lints -W clippy::unwrap_used -W clippy::pedantic -A clippy::missing_errors_doc -A clippy::missing_panics_doc -A clippy::cast_precision_loss -A clippy::cast_possible_wrap -A clippy::cast_sign_loss -A clippy::cast_possible_truncation -A clippy::doc_markdown -A clippy::assert_is_empty`。
 - **提交**：每个 Task 结束提交一次，提交信息用仓库惯例 `type(scope): 中文摘要`。提交会触发 pre-commit 钩子跑全量 lint 预检（冷启动 5 分钟以上），耐心等待，**不要用 `--no-verify`**。Rust 任务提交前先 `cargo fmt --all`（根 workspace）和 `cd apps/desktop/src-tauri && cargo fmt --all`。
 - **工作分支**：`feature/workbuddy-adapter`（已存在，`master` 不动）。
@@ -30,9 +31,9 @@
 | `crates/adapter-workbuddy/Cargo.toml` | crate 清单 | 建 |
 | `crates/adapter-workbuddy/src/lib.rs` | 转录解析：消息正文、思考、工具配对；`parse_session` 入口 | 建 |
 | `crates/adapter-workbuddy/src/index.rs` | SQLite 索引 + 发现层 `discover_sessions` | 建 |
-| `crates/adapter-workbuddy/src/test_support.rs` | 测试夹具（真实形态的会话行） | 建 |
+| `crates/adapter-workbuddy/src/test_support.rs` | 测试夹具（真实形态的会话行 + 索引库）；`test-support` feature 向应用层测试开放 | 建 |
 | `Cargo.toml` / `Cargo.lock`（根） | workspace 成员与锁 | 改 |
-| `apps/desktop/src-tauri/Cargo.toml` / `Cargo.lock` | 应用依赖 + dev 依赖 rusqlite | 改 |
+| `apps/desktop/src-tauri/Cargo.toml` / `Cargo.lock` | 应用依赖 + dev 依赖（开 `test-support` feature） | 改 |
 | `apps/desktop/src-tauri/src/commands/import.rs` | home 解析、两条命令、`source_table` 段、统计键、单测 | 改 |
 | `apps/desktop/src-tauri/src/lib.rs` | 命令注册、空环境契约测试 | 改 |
 | `apps/desktop/src-tauri/examples/typegen.rs` + `docs/api.md` | 命令清单与再生文档 | 改 |
@@ -151,6 +152,10 @@ serde_json.workspace = true
 rusqlite = { version = "0.31", features = ["bundled"] }
 time.workspace = true
 
+# 把测试夹具开放给 threadock 应用的测试（夹具单源）；生产构建不开
+[features]
+test-support = []
+
 [dev-dependencies]
 tempfile = "3"
 ```
@@ -166,8 +171,9 @@ tempfile = "3"
 `crates/adapter-workbuddy/src/test_support.rs`（夹具行照搬真实转录的字段名与形态，内容脱敏）：
 
 ```rust
-//! 测试夹具：贴近真实 schema 的 WorkBuddy 会话行。
-#![allow(dead_code)] // 夹具按任务逐步启用
+//! 测试夹具：贴近真实 schema 的 WorkBuddy 会话行与索引库。
+//! 适配器自己的测试和 threadock 应用的测试共用（`test-support` feature），
+//! 夹具只在这里定义一份。
 
 use std::path::{Path, PathBuf};
 
@@ -201,11 +207,12 @@ pub fn write_session(projects: &Path, id: &str, lines: &[&str]) -> PathBuf {
 
 - [ ] **Step 3: 写失败的测试**
 
-新建 `crates/adapter-workbuddy/src/lib.rs`，先只放下面这一行声明和测试模块（实现留到 Step 5）：
+新建 `crates/adapter-workbuddy/src/lib.rs`，先只放下面这个模块声明和测试模块（实现留到 Step 5）：
 
 ```rust
-#[cfg(test)]
-mod test_support;
+/// 测试夹具；`test-support` feature 让应用层测试也能用（夹具单源）。
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 ```
 
 测试模块：
@@ -471,8 +478,9 @@ Expected: 编译失败（`parse_file`、`WorkBuddyError`、`Provider::Workbuddy`
 //! - `discover_sessions`：会话列表（面板 / auto_sync 发现用）
 //! - `parse_session`：单条会话 → `RawConversation`
 
-#[cfg(test)]
-mod test_support;
+/// 测试夹具；`test-support` feature 让应用层测试也能用（夹具单源）。
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use ch_domain::{EventType, Provider, Role};
 use ch_normalization::{RawConversation, RawEvent, RawMessage};
@@ -1331,7 +1339,7 @@ git commit -m "feat(adapter): workbuddy 工具调用配对——输出并入事�
   - `pub fn discover_sessions(root: impl AsRef<Path>) -> AdapterResult<Vec<DiscoveredSession>>`
   - `pub struct DiscoveredSession { pub session_id: String, pub title: String, pub title_from_index: bool, pub message_count: i64, pub created_at_ms: i64, pub file_path: String, pub size_bytes: u64, pub mtime_ms: Option<i64> }`
   - `pub fn parse_session(root: impl AsRef<Path>, file_path: impl AsRef<Path>) -> AdapterResult<RawConversation>`（Task 5 的命令层与 `source_table` 调用它）
-  - 测试夹具 `test_support::{session_file, write_index}`
+  - 测试夹具 `test_support::{session_file, write_index, exec_index}`（经 `test-support` feature 对应用层开放）
 
 - [ ] **Step 1: 加夹具**
 
@@ -1350,10 +1358,13 @@ pub fn session_file(root: &Path, id: &str, title_line: Option<&str>) -> PathBuf 
     write_session(&root.join("projects"), id, &lines)
 }
 
-/// 在 `root` 下造索引库（真实 `sessions` 表列的子集）。`rows` 是 INSERT 的 VALUES 部分。
+/// 在 `root` 下造索引库（真实 `sessions` 表列的子集）。`rows` 是 INSERT 的 VALUES 部分，
+/// 列序为 `id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport`；
+/// 空串表示只有表结构。
 pub fn write_index(root: &Path, rows: &str) {
-    let conn = rusqlite::Connection::open(root.join("workbuddy.db")).expect("open index");
-    conn.execute_batch(
+    std::fs::create_dir_all(root).expect("mkdir failed");
+    exec_index(
+        root,
         "CREATE TABLE sessions (
             id TEXT PRIMARY KEY,
             cwd TEXT NOT NULL,
@@ -1367,12 +1378,18 @@ pub fn write_index(root: &Path, rows: &str) {
             deleted_at INTEGER,
             transport TEXT NOT NULL DEFAULT 'local'
          );",
-    )
-    .expect("schema");
-    conn.execute_batch(&format!(
-        "INSERT INTO sessions (id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport) VALUES {rows};"
-    ))
-    .expect("rows");
+    );
+    if !rows.is_empty() {
+        exec_index(root, &format!(
+            "INSERT INTO sessions (id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport) VALUES {rows};"
+        ));
+    }
+}
+
+/// 在 `root` 的索引库上执行任意 SQL（库不存在则新建）：测试里改标题、造表结构漂移。
+pub fn exec_index(root: &Path, sql: &str) {
+    let conn = rusqlite::Connection::open(root.join("workbuddy.db")).expect("open index");
+    conn.execute_batch(sql).expect("exec sql");
 }
 ```
 
@@ -1383,7 +1400,7 @@ pub fn write_index(root: &Path, rows: &str) {
 ```rust
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{AI_TITLE, ASSISTANT, USER_TURN, session_file, write_index};
+    use crate::test_support::{AI_TITLE, ASSISTANT, USER_TURN, exec_index, session_file, write_index};
     use super::*;
 
     /// 索引行（10 列，列序见 `test_support::write_index`）。
@@ -1478,12 +1495,11 @@ mod tests {
         // 表结构漂移：没有 custom_title / model / deleted_at 列 → 标题取 title，模型退回文件
         let dir = tempfile::TempDir::new().expect("tempdir failed");
         let file = session_file(dir.path(), "wb-1", Some(AI_TITLE));
-        let conn = rusqlite::Connection::open(dir.path().join("workbuddy.db")).expect("open index");
-        conn.execute_batch(
+        exec_index(
+            dir.path(),
             "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, created_at INTEGER);
              INSERT INTO sessions VALUES ('wb-1','漂移表里的标题',1797215270000);",
-        )
-        .expect("schema");
+        );
 
         let raw = crate::parse_session(dir.path(), &file).expect("parse");
         assert_eq!(raw.title.as_deref(), Some("漂移表里的标题"));
@@ -1875,7 +1891,6 @@ git commit -m "feat(adapter): workbuddy 索引库与发现层——标题以索�
   - `pub(crate) fn workbuddy_home() -> Result<String, String>`
   - `#[tauri::command] pub(crate) async fn list_workbuddy_sessions(state) -> Result<Vec<SourceSessionDto>, String>`
   - `#[tauri::command] pub(crate) async fn import_from_workbuddy(state, session_id: String) -> Result<ImportResultDto, String>`
-  - `#[cfg(test)] pub(crate) fn workbuddy_index_fixture(root: &Path, rows: &str)`（Task 7 的 journey 用）
   - auto_sync 输出键 `workbuddy_imported` / `workbuddy_skipped`，`new_counts.workbuddy`
 
 - [ ] **Step 1: 加依赖**
@@ -1886,16 +1901,16 @@ git commit -m "feat(adapter): workbuddy 索引库与发现层——标题以索�
 ch-adapter-workbuddy = { path = "../../../crates/adapter-workbuddy" }
 ```
 
-`[dev-dependencies]` 的 `fs_extra = "1"` 之后加两行
+`[dev-dependencies]` 的 `fs_extra = "1"` 之后加两行（同一个 crate 在依赖里再声明一次并开 feature，只对测试构建生效）
 
 ```toml
-# 应用层测试造 WorkBuddy 索引库 fixture（与适配器、storage 同版本，不引入第二份 SQLite）
-rusqlite = { version = "0.31", features = ["bundled"] }
+# 应用层测试复用适配器的测试夹具（造 WorkBuddy 索引库），夹具单源
+ch-adapter-workbuddy = { path = "../../../crates/adapter-workbuddy", features = ["test-support"] }
 ```
 
 - [ ] **Step 2: 写失败的测试**
 
-`apps/desktop/src-tauri/src/commands/import.rs`：在 `mod dsh_ext_tests` 之后、`mod backlog_e2e_tests` 之前插入测试模块；并在 `pub(crate) fn set_home` 之后插入夹具函数。
+`apps/desktop/src-tauri/src/commands/import.rs`：在 `mod dsh_ext_tests` 之后、`mod backlog_e2e_tests` 之前插入测试模块。
 
 ```rust
 /// WorkBuddy 接入 auto_sync：文件模式导入与幂等、索引库标题 / 软删除 / 改名传播、根目录解析。
@@ -2014,7 +2029,7 @@ mod workbuddy_tests {
         // A：文件内标题与索引库标题不同；B：转录还在，但 WorkBuddy 侧已删除
         write_workbuddy_session(home.path(), "wb-a", Some("文件里的 AI 标题"));
         write_workbuddy_session(home.path(), "wb-deleted", None);
-        workbuddy_index_fixture(
+        ch_adapter_workbuddy::test_support::write_index(
             &home.path().join(".workbuddy"),
             "('wb-a','/Users/me/proj','u','索引库标题',NULL,NULL,1,1,NULL,'local'),('wb-deleted','/Users/me/proj','u','已删会话',NULL,NULL,1,1,1791874668650,'local')",
         );
@@ -2036,12 +2051,10 @@ mod workbuddy_tests {
         }
 
         // 源侧改名：只动索引库，转录文件 mtime 不变 → 走「跳过重解析」分支的 title sync
-        let conn =
-            rusqlite::Connection::open(home.path().join(".workbuddy/workbuddy.db")).expect("open index");
-        conn.execute_batch(
+        ch_adapter_workbuddy::test_support::exec_index(
+            &home.path().join(".workbuddy"),
             "UPDATE sessions SET custom_title = 'WorkBuddy 里改的名' WHERE id = 'wb-a';",
-        )
-        .expect("rename");
+        );
 
         let v2 = auto_sync_inner(&state, None).expect("sync 2");
         assert_eq!(
@@ -2077,39 +2090,6 @@ mod workbuddy_tests {
         assert_eq!(workbuddy_root(&base), "/tmp/cb", "空白值视为未设置");
         clear_workbuddy_env();
     }
-}
-```
-
-夹具函数（紧跟在 `set_home` 函数之后）：
-
-```rust
-/// 测试夹具：在 `root`（WorkBuddy 数据根目录）下造索引库。
-/// `rows` 是 INSERT 的 VALUES 部分，列序为
-/// `id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport`。
-#[cfg(test)]
-pub(crate) fn workbuddy_index_fixture(root: &std::path::Path, rows: &str) {
-    std::fs::create_dir_all(root).expect("mkdir failed");
-    let conn = rusqlite::Connection::open(root.join("workbuddy.db")).expect("open index");
-    conn.execute_batch(
-        "CREATE TABLE sessions (
-            id TEXT PRIMARY KEY,
-            cwd TEXT NOT NULL,
-            user_id TEXT NOT NULL,
-            title TEXT,
-            custom_title TEXT,
-            model TEXT,
-            status TEXT NOT NULL DEFAULT 'Pending',
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            deleted_at INTEGER,
-            transport TEXT NOT NULL DEFAULT 'local'
-         );",
-    )
-    .expect("schema");
-    conn.execute_batch(&format!(
-        "INSERT INTO sessions (id, cwd, user_id, title, custom_title, model, created_at, updated_at, deleted_at, transport) VALUES {rows};"
-    ))
-    .expect("rows");
 }
 ```
 
@@ -2349,7 +2329,7 @@ git commit -m "feat(app): workbuddy 命令注册与 API 文档再生"
 - Test: `journey_workbuddy_import_to_detail`
 
 **Interfaces:**
-- Consumes: `ch_adapter_workbuddy::{discover_sessions, parse_session}`（Task 4）、`crate::commands::workbuddy_index_fixture`（Task 5）、`crate::commands::{import_raw_to_state, get_conversation_detail}`。
+- Consumes: `ch_adapter_workbuddy::{discover_sessions, parse_session}` 与 `ch_adapter_workbuddy::test_support::write_index`（Task 4；夹具经 `test-support` feature 开放，Task 5 已在 dev 依赖里开启）、`crate::commands::{import_raw_to_state, get_conversation_detail}`。
 
 - [ ] **Step 1: 写测试**
 
@@ -2371,7 +2351,7 @@ fn make_workbuddy_session(root: &std::path::Path) -> std::path::PathBuf {
     let file = dir.join("wb-journey.jsonl");
     std::fs::write(&file, lines.join("\n")).expect("file I/O failed");
     // 索引库：标题以它为准
-    crate::commands::workbuddy_index_fixture(
+    ch_adapter_workbuddy::test_support::write_index(
         root,
         "('wb-journey','/Users/me/proj','u','WorkBuddy 会话标题',NULL,NULL,1797215270000,1797215287000,NULL,'local')",
     );
