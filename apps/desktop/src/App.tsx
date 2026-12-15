@@ -1431,7 +1431,7 @@ export default function App() {
                     icon="mailbox"
                     size="lg"
                     title={t("还没有任何会话")}
-                    desc={<>把 Cursor / Claude Code / ZCode / Codex / DeepSeek Harness / Sun Harness 里的历史对话同步进来，统一管理。</>}
+                    desc={<>把 Cursor / Claude Code / ZCode / Codex / DeepSeek Harness / Sun Harness / WorkBuddy 里的历史对话同步进来，统一管理。</>}
                     action={
                       <>
                         <button className="action-btn primary" onClick={() => setImportMenu(true)}>

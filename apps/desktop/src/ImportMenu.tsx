@@ -13,6 +13,7 @@ export interface NewCount {
   codex?: number;
   deepseek?: number;
   sun?: number;
+  workbuddy?: number;
   total?: number;
 }
 

@@ -8,6 +8,7 @@ describe("sourceLabel", () => {
     expect(sourceLabel("claude-code")).toBe("Claude Code");
     expect(sourceLabel("zcode")).toBe("ZCode");
     expect(sourceLabel("minimax-code")).toBe("MiniMax");
+    expect(sourceLabel("workbuddy")).toBe("WorkBuddy");
     expect(sourceLabel("generic")).toBe("导入");
   });
   it("未知来源原样返回", () => {
