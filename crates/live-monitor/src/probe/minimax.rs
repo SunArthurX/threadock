@@ -198,9 +198,8 @@ fn message_row_activity(role: Option<&str>, data_json: &str) -> Option<LiveActiv
         .unwrap_or("");
     let content = content.trim();
     // 内部事件协议 JSON / 问候装饰 / 空内容 → 跳过
-    let is_event_payload = serde_json::from_str::<Value>(content)
-        .ok()
-        .is_some_and(|v| v.get("eventType").is_some());
+    let is_event_payload =
+        serde_json::from_str::<Value>(content).is_ok_and(|v| v.get("eventType").is_some());
     if content.is_empty() || content.starts_with('<') || is_event_payload {
         // 思考过程兜底：正文空但 thinking 有内容
         let thinking = data
