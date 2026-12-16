@@ -3,6 +3,7 @@
 // 置顶持久化，保证两个列表的右键行为完全一致（v1.4.1）。
 import { t } from "./i18n";
 import { showToast } from "./toast";
+import { copyToClipboard } from "./clipboard";
 import type { MenuItem } from "./ContextMenu";
 import type { Conversation } from "./types";
 
@@ -113,6 +114,30 @@ export function buildConvMenuItems(a: ConvMenuArgs): MenuItem[] {
             .then(() => showToast("✓ 标题已复制", "info", 1500))
             .catch(() => showToast("剪贴板不可用", "error"));
         }
+      },
+      group: 2,
+    });
+    items.push({
+      icon: "🆔",
+      label: isMulti ? t("复制 {__0__} 个原始 Session ID", { __0__: targetCount }) : t("复制原始 Session ID"),
+      onClick: () => {
+        // 原始 Session ID = 来源工具自己的会话标识（如 Claude Code 的 sessionId）；
+        // 缺失时回退 threadock 内部 id，与 ⌘D 快捷键一致。多选时每行一个。
+        const ids = targetIds.flatMap((id) => {
+          const target = id === c.id ? c : conversations.find((x) => x.id === id);
+          return target ? [target.source_conversation_id || target.id] : [];
+        });
+        void copyToClipboard(ids.join("\n")).then((r) => {
+          if (r.ok) {
+            showToast(
+              isMulti
+                ? t("✓ 已复制 {__0__} 个原始 Session ID", { __0__: ids.length })
+                : t("✓ 已复制原始 Session ID：{__0__}", { __0__: ids[0] ?? "" }),
+              "info",
+              1800,
+            );
+          } else showToast(`✗ 复制失败：${r.error ?? t("未知错误")}`, "error", 2500);
+        });
       },
       group: 2,
     });

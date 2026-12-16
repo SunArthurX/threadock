@@ -149,7 +149,7 @@ security · automation) · `Settings`.
 - Search history dropdown with per-entry delete, conversation gantt chart, conversation list
   horizontal scroll, in-message native image preview
 - Same-title conversation collapse (batch runs fold into one `×N` row), search left-panel
-  context menu (favorite / archive / pin / tag / delete)
+  context menu (favorite / archive / pin / tag / copy title / copy original session ID / delete)
 
 ## Usage
 
