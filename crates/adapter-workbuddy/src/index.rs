@@ -364,13 +364,16 @@ mod tests {
         let fixed =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_797_215_279_838);
         for id in ["wb-1", "wb-2"] {
-            let f = std::fs::File::open(
-                dir.path()
-                    .join("projects")
-                    .join("Users-me-proj")
-                    .join(format!("{id}.jsonl")),
-            )
-            .expect("open session file");
+            // Windows 上设置修改时间要求句柄带写权限（只读打开会报 Access is denied）
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(
+                    dir.path()
+                        .join("projects")
+                        .join("Users-me-proj")
+                        .join(format!("{id}.jsonl")),
+                )
+                .expect("open session file");
             f.set_modified(fixed).expect("set_modified failed");
         }
 

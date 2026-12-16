@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- CI：Windows 下一处测试在设置文件修改时间时需要以写权限打开文件（仅影响测试，不影响程序）
+- 依赖：npm 侧 `cross-spawn` / `minimatch` / `semver` 的 3 条安全公告已修补
+
 ## [1.9.0] - 2026-12-16
 
 新增 WorkBuddy（腾讯桌面 Agent）作为只读来源，能力与既有来源同级；会话右键菜单新增「复制原始 Session ID」。
