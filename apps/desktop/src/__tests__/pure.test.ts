@@ -1,7 +1,17 @@
 // 纯函数单测：标签映射与格式化（types.ts / charts.tsx）
 import { describe, expect, it } from "vitest";
-import { eventTypeLabel, formatTime, sourceLabel } from "../types";
+import { eventTypeLabel, formatTime, sourceLabel, SYNC_STAT_LABELS } from "../types";
 import { formatCost, formatDuration, formatTokens } from "../charts";
+
+describe("SYNC_STAT_LABELS（同步完成提示的来源名对照表）", () => {
+  it("覆盖后端 auto_sync 输出的全部统计键——漏一个会把「有导入」显示成「全部最新」", () => {
+    // 键列表与 src-tauri lib.rs 里 auto_sync_empty_home_reports_all_sources 的契约数组一致
+    expect(SYNC_STAT_LABELS.map(([key]) => key)).toEqual([
+      "zcode", "claude_code", "cursor", "minimax", "codex", "deepseek", "sun", "workbuddy",
+    ]);
+    for (const [, label] of SYNC_STAT_LABELS) expect(label.length).toBeGreaterThan(0);
+  });
+});
 
 describe("sourceLabel", () => {
   it("映射已知来源为中文/品牌名", () => {

@@ -172,6 +172,13 @@ export const sourceLabel = (p: string): string => {
   return map[p] ?? p;
 };
 
+/** 自动同步完成提示用：统计键 → 来源名。键与后端 `auto_sync` 输出的 `<key>_imported` 一致
+ * （契约见 src-tauri `lib.rs` 的 `auto_sync_empty_home_reports_all_sources`），新增来源时必须同步。 */
+export const SYNC_STAT_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["zcode", "ZCode"], ["claude_code", "Claude Code"], ["cursor", "Cursor"], ["minimax", "MiniMax"],
+  ["codex", "Codex"], ["deepseek", "dsh"], ["sun", "Sun"], ["workbuddy", "WorkBuddy"],
+];
+
 export const eventTypeLabel = (et: string): string => {
   const map: Record<string, string> = {
     command_started: t("命令"), command_completed: t("命令完成"), diff_generated: t("变更"),

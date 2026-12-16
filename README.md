@@ -221,7 +221,7 @@ touches existing ones.
 - **Core (`DaemonState`)** — the only writer. BLAKE3 content addressing, zstd compression,
   idempotency, completeness scoring, an audit trail. Twenty-five-plus SQLite tables (V16) plus a
   Tantivy index with N-gram Chinese tokenization (or jieba, opt-in).
-- **Frontends** — a Tauri 2 desktop app (React + TS, 133 commands, 8 views), a `ch` CLI, a
+- **Frontends** — a Tauri 2 desktop app (React + TS, 137 commands, 8 views), a `ch` CLI, a
   long-lived JSON-RPC daemon (15 methods), and a documented public API for external clients.
 
 ## Repository layout
@@ -258,7 +258,7 @@ threadock/
 │   ├── daemon/              long-running service (JSON-RPC over stdio)
 │   └── cli/                 `ch` command-line
 ├── apps/desktop/            Tauri 2 desktop (React + TS)
-│   ├── src/                 8 views · 133 commands · 90+ SVG icons
+│   ├── src/                 8 views · 137 commands · 90+ SVG icons
 │   └── src-tauri/           Rust backend
 ├── docs/                    plans, user guide, privacy, API, benchmarks
 ├── fixtures/                anonymized golden fixtures + adapter tests

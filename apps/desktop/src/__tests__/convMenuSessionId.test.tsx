@@ -51,4 +51,10 @@ describe("右键菜单：复制原始 Session ID", () => {
     const labels = buildConvMenuItems({ ...args(c, [c], new Set()), scope: "deleted" }).map((i) => i.label);
     expect(labels.some((l) => l.includes("原始 Session ID"))).toBe(false);
   });
+
+  it("多选里已不在列表中的会话被跳过，只复制仍存在的", async () => {
+    const a = conv("a", "src-a");
+    item(a, [a], new Set(["a", "gone"])).onClick();
+    await vi.waitFor(() => expect(copyMock).toHaveBeenCalledWith("src-a"));
+  });
 });

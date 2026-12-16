@@ -207,7 +207,7 @@ echo '{"jsonrpc":"2.0","id":2,"method":"search.query","params":{"query":"tauri",
   跑在独立子进程里,通过 stdio JSON-RPC 通信。适配器崩了不会拖垮主进程;超时不会卡住 UI
 - **Core(`DaemonState`)** —— 唯一的写者。BLAKE3 内容寻址、zstd 压缩、幂等去重、完整度
   评分、审计日志。SQLite V16(25+ 表) + Tantivy 索引(N-gram 中文 + 可选 jieba)
-- **Frontends** —— Tauri 2 桌面(React + TS,133 个命令,8 个视图)、`ch` CLI、常驻 JSON-RPC
+- **Frontends** —— Tauri 2 桌面(React + TS,137 个命令,8 个视图)、`ch` CLI、常驻 JSON-RPC
   Daemon(15 个方法)、公开 API 给外部客户端
 
 ## 项目结构
@@ -244,7 +244,7 @@ threadock/
 │   ├── daemon/              常驻服务(JSON-RPC over stdio)
 │   └── cli/                 `ch` 命令行
 ├── apps/desktop/            Tauri 2 桌面(React + TS)
-│   ├── src/                 8 视图 · 133 命令 · 90+ SVG 图标
+│   ├── src/                 8 视图 · 137 命令 · 90+ SVG 图标
 │   └── src-tauri/           Rust 后端
 ├── docs/                    方案、用户指南、隐私、API、基准
 ├── fixtures/                脱敏样本 + Adapter golden tests

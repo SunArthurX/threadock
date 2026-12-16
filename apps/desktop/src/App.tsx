@@ -35,6 +35,7 @@ import { useTrackpadSwipe } from "./useTrackpadSwipe";
 import BottomTerminal from "./BottomTerminal";
 import type { ListScope } from "./ConversationList";
 import type { Conversation, ConversationDetailDto, ExportOutput, ImportResultDto, SearchHitGroup, SearchResult, ExtractionResult, LlmRunRecord, KnowledgeEngine } from "./types";
+import { SYNC_STAT_LABELS } from "./types";
 import { Icon, type IconName } from "./Icon";
 import { EmptyState } from "./EmptyState";
 
@@ -260,7 +261,7 @@ export default function App() {
         setAvailableProviders(new Set(result.providers as unknown as string[]));
       }
       const parts: string[] = [];
-      for (const [key, label] of [["zcode","ZCode"],["claude_code","Claude Code"],["cursor","Cursor"],["minimax","MiniMax"],["codex","Codex"],["deepseek","dsh"],["sun","Sun"]] as [string,string][]) {
+      for (const [key, label] of SYNC_STAT_LABELS) {
         const ok = result[`${key}_imported`] ?? 0;
         if (ok > 0) parts.push(t("{__0__}: {__1__} 新", { __0__: (label), __1__: (ok) }));
       }
