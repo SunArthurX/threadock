@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-16
+
+新增 WorkBuddy（腾讯桌面 Agent）作为只读来源，能力与既有来源同级；会话右键菜单新增「复制原始 Session ID」。
+
+### Added
+- **WorkBuddy 接入**：读取 WorkBuddy 本地会话转录（`~/.workbuddy/projects` 下的 JSONL），
+  标题 / 模型 / 软删除以 WorkBuddy 自己的 SQLite 索引为准；索引缺失、被占用或表结构变化时
+  自动退回纯文件模式，发现与导入不受影响。只读，不写 WorkBuddy 的任何文件
+- **WorkBuddy 全保真上下文**：用户提问外层的环境上下文提醒块不进正文，转为「系统注入」事件；
+  思考过程与工具完整输出全量保留；工具调用与结果按 `callId` 配对
+- **右键「复制原始 Session ID」**：会话列表与搜索结果左栏的右键菜单新增一项，复制来源工具
+  自己的会话标识（如 Claude Code 的 sessionId，可直接用于 `claude --resume`）；多选时每行一个
+
+### Fixed
+- 自动同步完成的提示此前不统计 WorkBuddy 的导入数量
+- CI：「Rust Tests & Lints」自 v1.7.0 起因新版 clippy 的一条规则（`manual_is_variant_and`）持续失败，已修正
+- 依赖：升级 `serde_json`、`url`、`zstd` 系列、`rustix`、`cookie`，修补已公布的 RUSTSEC 公告
+
+### Known issues
+- `libsqlite3-sys 0.28` 有一条 RUSTSEC 公告（RUSTSEC-2026-0459）；修复需要把 `rusqlite` 升级到
+  新的大版本，涉及多个适配器，本版未处理
+
+## [1.8.0] - 2026-11-11
+
+新增 Sun Harness 作为只读来源（对标 DeepSeek Harness 全链路）。
+
 ## [1.7.0] - 2026-11-02
 
 实时任务监控（Live Board）：一个窗口看到本机所有正在运行的 coding agent 会话与实时进度，当天已结束的会话保留可回看。全保真上下文（上一周期完成）随本版首发。
