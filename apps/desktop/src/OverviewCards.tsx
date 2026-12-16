@@ -6,14 +6,14 @@ export interface ProviderUsage { provider:string; requests:number; total_tokens:
 export interface DailyUsage { day:string; total_tokens:number; requests:number; }
 
 export const PROVIDER_META: Record<string, { label: string; color: string }> = {
-  zcode: { label: "ZCode", color: "#4da3ff" },
+  zcode: { label: "ZCode", color: "#0891b2" },
   "claude-code": { label: "Claude Code", color: "#ef8b56" },
   cursor: { label: "Cursor", color: "#a78bfa" },
   "minimax-code": { label: "MiniMax", color: "#f478b4" },
-  codex: { label: "Codex", color: "#3ddba0" },
+  codex: { label: "Codex", color: "#007aff" },
   "deepseek-harness": { label: "dsh", color: "#4d6bfe" },
   "sun-harness": { label: "Sun", color: "#e8a33d" },
-  workbuddy: { label: "WorkBuddy", color: "#f43f5e" },
+  workbuddy: { label: "WorkBuddy", color: "#34c759" },
 };
 export const meta = (p: string) => PROVIDER_META[p] ?? { label: p, color: "#8b96ad" };
 

@@ -292,7 +292,7 @@ export default function OverviewSection({
                 title: t("{__0__} · 命中 {__1__}% · {__2__} / {__3__}", { __0__: (it.day), __1__: (((it.cache_read / it.total_input) * 100).toFixed(1)), __2__: (formatTokens(it.cache_read)), __3__: (formatTokens(it.total_input)) }),
               }))}
               height={90}
-              color="var(--c-codex, #2da44e)"
+              color="var(--c-green, #2da44e)"
               renderTooltip={(d) => {
                 const hit = cacheTrend.find((x) => x.day.slice(5) === d.label);
                 if (!hit) return <div className="tooltip-title">{d.label}</div>;
@@ -301,7 +301,7 @@ export default function OverviewSection({
                   <>
                     <div className="tooltip-title">{hit.day}</div>
                     <div className="tooltip-row">
-                      <span style={{ color: "var(--c-codex, #2da44e)", fontWeight: 600 }}>{pct.toFixed(1)}%</span>
+                      <span style={{ color: "var(--c-green, #2da44e)", fontWeight: 600 }}>{pct.toFixed(1)}%</span>
                       <span className="tooltip-sub">{t("命中")}</span>
                     </div>
                     <div className="tooltip-sub" style={{ marginTop: 2 }}>

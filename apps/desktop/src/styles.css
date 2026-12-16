@@ -121,14 +121,20 @@ select:focus-visible {
   --accent-tint: rgba(0, 113, 227, 0.04);
 
   /* 来源色（Apple 系统色映射） */
-  --c-zcode: #007aff;        /* Apple Blue */
+  --c-zcode: #0891b2;        /* 青色（Codex 改用蓝色后避开） */
   --c-claude-code: #ff9500;  /* Apple Orange */
   --c-cursor: #af52de;       /* Apple Purple */
   --c-minimax-code: #ff2d55; /* Apple Pink */
-  --c-codex: #34c759;        /* Apple Green */
+  --c-codex: #007aff;        /* Apple Blue */
   --c-deepseek-harness: #4d6bfe; /* DeepSeek Brand Blue */
   --c-opencode: #a3e635;     /* 保留浅绿 */
   --c-generic: #8e8e93;      /* Apple systemGray */
+  --c-sun-harness: #e8a33d;  /* 琥珀金 */
+  --c-workbuddy: #34c759;    /* Apple Green */
+
+  /* 语义色：与来源无关的通用用途（成功 / 已完成用绿，信息强调用蓝），不随来源色变化 */
+  --c-green: #34c759;
+  --c-blue: #007aff;
 
   /* Apple 系统状态色 */
   --danger: #ff3b30;
@@ -209,14 +215,18 @@ select:focus-visible {
   --accent-text: #64d2ff;
   --accent-tint: rgba(10, 132, 255, 0.06);
 
-  --c-zcode: #0a84ff;
+  --c-zcode: #22d3ee;
   --c-claude-code: #ff9f0a;
   --c-cursor: #bf5af2;
   --c-minimax-code: #ff375f;
-  --c-codex: #30d158;
+  --c-codex: #0a84ff;
   --c-deepseek-harness: #7e94ff;
   --c-opencode: #a3e635;
   --c-generic: #98989d;
+  --c-sun-harness: #f0b24a;
+  --c-workbuddy: #30d158;
+  --c-green: #30d158;
+  --c-blue: #0a84ff;
 
   --danger: #ff453a;
   --danger-bg: rgba(255, 69, 58, 0.12);
@@ -402,7 +412,7 @@ button {
   color: var(--text-secondary);
   border-color: var(--border-subtle);
 }
-.sync-status.done .dot { background: var(--c-codex); }
+.sync-status.done .dot { background: var(--c-green); }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
@@ -712,11 +722,14 @@ button {
   flex-shrink: 0;
 }
 
-.ws-dot.zcode { background: var(--c-zcode); box-shadow: 0 0 6px rgba(77,163,255,0.4); }
+.ws-dot.zcode { background: var(--c-zcode); box-shadow: 0 0 6px rgba(8,145,178,0.4); }
 .ws-dot.claude-code { background: var(--c-claude-code); box-shadow: 0 0 6px rgba(239,139,86,0.4); }
 .ws-dot.cursor { background: var(--c-cursor); box-shadow: 0 0 6px rgba(167,139,250,0.4); }
 .ws-dot.minimax-code { background: var(--c-minimax-code); box-shadow: 0 0 6px rgba(244,120,180,0.4); }
 .ws-dot.codex { background: var(--c-codex); }
+.ws-dot.deepseek-harness { background: var(--c-deepseek-harness); }
+.ws-dot.sun-harness { background: var(--c-sun-harness); }
+.ws-dot.workbuddy { background: var(--c-workbuddy); }
 .ws-dot.opencode { background: var(--c-opencode); }
 .ws-dot.generic { background: var(--c-generic); }
 
@@ -751,7 +764,7 @@ button {
 }
 
 .badge.source.zcode {
-  background: rgba(77, 163, 255, 0.12);
+  background: rgba(8, 145, 178, 0.12);
   color: var(--c-zcode);
 }
 .badge.source.claude-code {
@@ -767,7 +780,7 @@ button {
   color: var(--c-minimax-code);
 }
 .badge.source.codex {
-  background: rgba(61, 219, 160, 0.12);
+  background: rgba(0, 122, 255, 0.12);
   color: var(--c-codex);
 }
 .badge.source.opencode {
@@ -781,6 +794,14 @@ button {
 .badge.source.deepseek-harness {
   background: rgba(77, 107, 254, 0.12);
   color: var(--c-deepseek-harness);
+}
+.badge.source.sun-harness {
+  background: rgba(232, 163, 61, 0.14);
+  color: var(--c-sun-harness);
+}
+.badge.source.workbuddy {
+  background: rgba(52, 199, 89, 0.12);
+  color: var(--c-workbuddy);
 }
 
 .badge.provider {
@@ -1398,7 +1419,7 @@ button {
 
 .badge.completeness.完整 {
   background: rgba(61, 219, 160, 0.12);
-  color: var(--c-codex);
+  color: var(--c-green);
 }
 .badge.completeness.部分 {
   background: rgba(251, 191, 36, 0.12);
@@ -1453,7 +1474,7 @@ button {
 
 .event.command_started .event-type,
 .event.command_completed .event-type {
-  color: var(--c-zcode);
+  color: var(--c-blue);
   border-color: rgba(77, 163, 255, 0.25);
 }
 .event.diff_generated .event-type {
@@ -1462,7 +1483,7 @@ button {
 }
 .event.tool_call_started .event-type,
 .event.tool_call_completed .event-type {
-  color: var(--c-codex);
+  color: var(--c-green);
   border-color: rgba(61, 219, 160, 0.25);
 }
 .event.error .event-type {
@@ -1520,7 +1541,7 @@ button {
   border-left-color: var(--accent);
 }
 .knowledge-block.decisions {
-  border-left-color: var(--c-codex);
+  border-left-color: var(--c-green);
 }
 .knowledge-block.todos {
   border-left-color: var(--warn);
@@ -1532,7 +1553,7 @@ button {
   border-left-color: var(--c-cursor);
 }
 .knowledge-block.files {
-  border-left-color: var(--c-zcode);
+  border-left-color: var(--c-blue);
 }
 
 .knowledge-label {
@@ -2574,7 +2595,7 @@ button {
 
 .risk-flag.approval {
   background: rgba(77, 163, 255, 0.12);
-  color: var(--c-zcode);
+  color: var(--c-blue);
 }
 
 .ops-risky-cmd {
@@ -3201,7 +3222,7 @@ button {
   float: right;
   font-size: 10px;
   font-weight: 640;
-  color: var(--c-codex);
+  color: var(--c-green);
   background: rgba(61, 219, 160, 0.12);
   border-radius: 99px;
   padding: 1px 8px;
@@ -3787,7 +3808,7 @@ button {
   width: 8px;
   height: 8px;
   margin-top: 6px;
-  background: var(--c-codex);
+  background: var(--c-green);
   opacity: 0.6;
 }
 
@@ -4192,7 +4213,7 @@ button {
   flex-shrink: 0;
 }
 .toast-info .toast-icon { background: rgba(96, 165, 250, 0.12); color: #60a5fa; }
-.toast-success .toast-icon { background: rgba(74, 222, 128, 0.12); color: var(--c-codex); }
+.toast-success .toast-icon { background: rgba(74, 222, 128, 0.12); color: var(--c-green); }
 .toast-warn .toast-icon { background: rgba(251, 191, 36, 0.12); color: var(--warn); }
 .toast-error .toast-icon { background: var(--danger-bg); color: var(--danger); }
 
@@ -4213,7 +4234,7 @@ button {
 
 .toast-warn { border-left: 2px solid var(--warn); }
 .toast-error { border-left: 2px solid var(--danger); }
-.toast-success { border-left: 2px solid var(--c-codex); }
+.toast-success { border-left: 2px solid var(--c-green); }
 .toast-info { border-left: 2px solid #60a5fa; }
 
 @keyframes toast-in {
@@ -4491,7 +4512,7 @@ button {
   position: absolute;
   left: 0; top: 0; bottom: 0;
   width: 3px;
-  background: var(--c-zcode);
+  background: var(--c-blue);
   opacity: 0.5;
 }
 .kb-stat:hover {
@@ -4717,7 +4738,7 @@ button {
   background: currentColor;
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 20%, transparent);
 }
-.freshness-fresh { color: var(--c-codex); border-color: rgba(66, 219, 160, 0.28); background: rgba(66, 219, 160, 0.08); }
+.freshness-fresh { color: var(--c-green); border-color: rgba(66, 219, 160, 0.28); background: rgba(66, 219, 160, 0.08); }
 .freshness-warn  { color: var(--warn); border-color: rgba(251, 191, 36, 0.28); background: rgba(251, 191, 36, 0.08); }
 .freshness-stale { color: #f97316; border-color: rgba(249, 115, 22, 0.28); background: rgba(249, 115, 22, 0.08); }
 .freshness-missing { color: var(--text-faint); opacity: 0.7; }
@@ -4990,7 +5011,7 @@ button {
 .status-cell.status-sync { color: var(--text-faint); }
 .status-cell.status-sync.syncing { color: var(--accent); }
 .status-cell.status-sync.syncing svg { animation: spin 1.4s linear infinite; }
-.status-cell.status-sync.done { color: var(--c-codex); }
+.status-cell.status-sync.done { color: var(--c-green); }
 .status-cell.status-hint {
   font-size: 10.5px;
   color: var(--text-faint);
