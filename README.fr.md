@@ -113,7 +113,7 @@ Trois couches, un invariant : **les données tierces sont en lecture seule**.
 |---|---|
 | 🔌 **8 adaptateurs en lecture seule** | ZCode · Claude Code · Cursor · MiniMax Code · Codex · DeepSeek Harness · Markdown · JSONL — isolés par processus, résistants aux crashes |
 | 🗄️ **SQLite V16 + WAL** | 25+ tables, repli FTS5, migration automatique du schéma au démarrage |
-| 🔍 **Double moteur de recherche** | Tantivy (N-gram chinois + jieba) en primaire, repli FTS5, syntaxe de requête, résultats ordonnés dans le temps |
+| 🔍 **Double moteur de recherche** | Tantivy (N-gram chinois + jieba) en primaire, repli FTS5, syntaxe de requête, expressions exactes en premier, puis tri par date décroissante dans Tantivy |
 | 🧬 **Normalisation canonique** | Modèle de domaine unifié 6 sources × 19 types d'événements, haché BLAKE3, idempotent, avec score de complétude |
 | 📦 **Raw store adressé par contenu** | Chaque payload original conservé tel quel pour ré-extraction et audit |
 | 🏷️ **Fusion automatique des workspaces** | 7 niveaux de priorité + confiance, avec UI de remplacement manuel |

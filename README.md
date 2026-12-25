@@ -104,7 +104,7 @@ Prefer building yourself? Jump to [Development → Build from source](#build-fro
 |---|---|
 | 🔌 **10 read-only adapters** | ZCode · Claude Code · Cursor · MiniMax Code · Codex · DeepSeek Harness · Sun Harness · WorkBuddy · Markdown · JSONL — process-isolated, crash-safe |
 | 🗄️ **SQLite V16 + WAL** | 25+ tables, FTS5 fallback, automatic schema migration on startup |
-| 🔍 **Dual search engines** | Tantivy (N-gram Chinese + jieba) primary, FTS5 fallback, query syntax, time-ordered hits |
+| 🔍 **Dual search engines** | Tantivy (N-gram Chinese + jieba) primary, FTS5 fallback, query syntax, exact phrases first, newest first within each match type in Tantivy |
 | 🧬 **Canonical normalization** | Unified 6-source × 19-event-type domain model, BLAKE3-hashed, idempotent, completeness-scored |
 | 📦 **Content-addressed raw store** | Every original payload preserved verbatim for re-extraction and audit |
 | 🏷️ **Workspace auto-merge** | 7-level priority + confidence, with manual override UI |

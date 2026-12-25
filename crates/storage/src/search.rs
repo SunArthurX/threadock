@@ -166,7 +166,14 @@ pub(super) fn search(
         format!("WHERE {}", where_clauses.join(" AND "))
     };
 
-    // rank() 让 FTS5 按相关性排序；snippet() 生成带高亮的命中片段。
+    // MATCH 可命中散落的词。先按正文是否连续包含完整关键词分档，再按 FTS5 相关性排序。
+    let order_sql = if match_expr.is_empty() {
+        "rank"
+    } else {
+        args.push(parsed.text.trim().to_owned().into());
+        "(instr(lower(body), lower(?)) > 0) DESC, rank"
+    };
+    // snippet() 生成带高亮的命中片段。
     // 高亮标记用控制字符 char(1)/char(2)（正文中不会出现），
     // 取回后先整体 HTML 转义再替换为 <b>，防止正文中的 HTML 注入（存储型 XSS）。
     let sql = format!(
@@ -175,7 +182,7 @@ pub(super) fn search(
                 body, ''
          FROM messages_fts
          {where_sql}
-         ORDER BY rank
+         ORDER BY {order_sql}
          LIMIT ?"
     );
     args.push((q.limit as i64).into());
@@ -388,6 +395,21 @@ mod tests {
             .all(|sr| sr.conversation_id.starts_with("conv")));
         // 第一条命中应来自 Android 那条会话
         assert!(results[0].title.as_deref().unwrap_or("").contains("Tauri"));
+    }
+
+    #[test]
+    fn exact_phrase_precedes_higher_ranked_separate_terms_before_limit() {
+        let r = seed();
+        let cid = tauri_conversation(&r).id;
+        let mut exact = Message::new(&cid, Role::User, 3);
+        exact.content_text = Some(format!("{} Tauri Android", "context ".repeat(50)));
+        r.upsert_message(&exact).expect("upsert");
+
+        let query = SearchQuery::new("type:user tauri android");
+        let hits = r.search(&query).expect("search");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].body, exact.content_text);
+        assert_eq!(r.search(&query.with_limit(1)).expect("search"), hits[..1]);
     }
 
     #[test]

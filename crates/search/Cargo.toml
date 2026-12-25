@@ -12,6 +12,7 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tantivy.workspace = true
+regex = "1"
 tracing.workspace = true
 # 可插拔中文分词（plan §13.1）：默认 N-gram 兜底；开 jieba feature 后可用
 # cargo build -p ch-search --features jieba

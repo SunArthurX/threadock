@@ -5,7 +5,7 @@
 //! - 独立于 `SQLite` FTS5，作为 plan §9.5 的「主检索」实现。
 //! - `索引字段：message_id` / `conversation_id` / provider / `workspace_id` / role / title / body。
 //! - 中文分词：N-gram（plan §13「字符 N-gram 兜底」），2-gram 兼顾中文召回率与索引体积。
-//! - BM25 排序 + 命中片段高亮。
+//! - 完整关键词优先，同档按消息时间倒序（旧索引按 BM25），并高亮命中片段。
 //! - 索引完全可重建（plan §3 原则：Rebuildable index）——损坏后可从主数据全量重建。
 //!
 //! ## 与 FTS5 的关系

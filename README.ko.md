@@ -109,7 +109,7 @@ Threadock은 이 기록들을 **읽기 전용으로** 수집해 하나의 표준
 |---|---|
 | 🔌 **8개 읽기 전용 어댑터** | ZCode · Claude Code · Cursor · MiniMax Code · Codex · DeepSeek Harness · Markdown · JSONL —— 프로세스 격리, 크래시 세이프 |
 | 🗄️ **SQLite V16 + WAL** | 25+ 테이블, FTS5 폴백, 시작 시 자동 스키마 마이그레이션 |
-| 🔍 **이중 검색 엔진** | Tantivy(N-gram + jieba 선택) 기본, FTS5 폴백, 쿼리 문법, 시간순 히트 |
+| 🔍 **이중 검색 엔진** | Tantivy(N-gram + jieba 선택) 기본, FTS5 폴백, 쿼리 문법, 정확한 구문 일치 우선, Tantivy에서는 같은 유형 내 최신순 |
 | 🧬 **표준 정규화** | 6 소스 × 19 이벤트 타입 통합 도메인 모델, BLAKE3 해시, 멱등, 완전도 스코어링 |
 | 📦 **콘텐츠 어드레싱 Raw Store** | 모든 원본 페이로드를 그대로 보존해 재추출과 감사에 대비 |
 | 🏷️ **워크스페이스 자동 병합** | 7단계 우선순위 + 신뢰도, 수동 오버라이드 UI 제공 |

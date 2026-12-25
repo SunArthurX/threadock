@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-25
+
+### Changed
+- 搜索优先显示正文中连续包含完整关键词的消息，分散命中排在后面。Tantivy 同档按消息时间倒序，FTS5 同档按相关性排序。无需重建索引。
+- 调整 WorkBuddy、Codex 和 ZCode 的来源配色，补全 Sun 和 WorkBuddy 的徽章配色。
+
 ### Fixed
+- 点击搜索结果时优先定位预览中的消息，上下键仍按阅读顺序跳转。
 - CI：Windows 下一处测试在设置文件修改时间时需要以写权限打开文件（仅影响测试，不影响程序）
 - 依赖：npm 侧 `cross-spawn` / `minimatch` / `semver` 的 3 条安全公告已修补
 

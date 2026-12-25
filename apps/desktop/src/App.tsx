@@ -295,7 +295,7 @@ export default function App() {
   };
 
   // 打开一个分组行（主对话或子对话）：拉取该主对话树内全部命中并进入步进模式，
-  // 起始命中 = 点击的会话内的第一条（点主对话头则从树内第一条开始）
+  // 先定位列表预览的最佳命中，后续步进仍按阅读顺序。
   const openSearchGroup = async (g: SearchHitGroup) => {
     const q = searchQuery.trim();
     if (!q) return;
@@ -304,7 +304,8 @@ export default function App() {
         query: q, rootConversationId: g.root_conversation_id, role: searchRole || null,
       });
       if (!hits.length) { showToast("该会话（含子对话）没有可跳转的命中", "info"); return; }
-      let idx = hits.findIndex((h) => h.conversation_id === g.conversation_id);
+      let idx = hits.findIndex((h) => h.message_id === g.best_message_id);
+      if (idx < 0) idx = hits.findIndex((h) => h.conversation_id === g.conversation_id);
       if (idx < 0) idx = 0;
       setHitNav({ query: q, hits, idx });
       await stepToHit(hits[idx], idx);

@@ -111,7 +111,7 @@ Tre livelli, un invariante: **i dati di terze parti sono in sola lettura**.
 |---|---|
 | 🔌 **8 adapter in sola lettura** | ZCode · Claude Code · Cursor · MiniMax Code · Codex · DeepSeek Harness · Markdown · JSONL — isolati per processo, crash-safe |
 | 🗄️ **SQLite V16 + WAL** | 25+ tabelle, fallback FTS5, migrazione automatica dello schema all'avvio |
-| 🔍 **Doppio motore di ricerca** | Tantivy (N-gram cinese + jieba) primario, fallback FTS5, sintassi di query, hit ordinati nel tempo |
+| 🔍 **Doppio motore di ricerca** | Tantivy (N-gram cinese + jieba) primario, fallback FTS5, sintassi di query, prima le frasi esatte, poi ordine cronologico inverso in Tantivy |
 | 🧬 **Normalizzazione canonica** | Modello di dominio unificato 6 sorgenti × 19 tipi di evento, hash BLAKE3, idempotente, con punteggio di completezza |
 | 📦 **Raw store content-addressed** | Ogni payload originale conservato verbatim per ri-estrazione e audit |
 | 🏷️ **Merge automatico dei workspace** | 7 livelli di priorità + confidenza, con UI di override manuale |

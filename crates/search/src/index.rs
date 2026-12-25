@@ -2,6 +2,7 @@
 
 use crate::error::{SearchError, SearchResult as LibResult};
 use ch_domain::{Provider, Role, Timestamp};
+use regex::RegexBuilder;
 use std::path::PathBuf;
 // Provider::from_str 需要trait 在作用域内（语法 provider: 前缀解析）
 use std::str::FromStr as _;
@@ -514,7 +515,6 @@ impl SearchIndex {
     /// 执行查询。
     pub fn search(&self, q: &SearchQuery) -> LibResult<Vec<SearchHit>> {
         let parsed = ch_domain::query_syntax::parse(&q.query);
-        let searcher = self.reader.searcher();
         let f = &self.fields;
 
         // 构造查询：全文只在 body 上匹配（方案 A）——title 仍入索引供返回展示，
@@ -595,38 +595,87 @@ impl SearchIndex {
             ));
         }
 
-        let bool_query = BooleanQuery::new(clauses);
-        // 收集器：schema 含 created_at_ms 时按消息时间倒序（全局取 top-N，
-        // 不受相关性截断）；旧索引无此字段时回退 BM25 相关性
-        //（tantivy 0.26: TopDocs 是 builder，with_limit 返 TopDocs 不 impl
-        //  Collector，必须链 order_by_* 才拿到 Collector）
-        let hits: Vec<(Option<i64>, tantivy::DocAddress)> = if f.created_at_ms.is_some() {
-            let top = TopDocs::with_limit(q.limit)
-                .order_by_fast_field::<i64>("created_at_ms", Order::Desc);
-            searcher
-                .search(&bool_query, &top)
-                .map_err(|e| SearchError::Tantivy(e.to_string()))?
+        self.ranked_hits(&BooleanQuery::new(clauses), parsed.text.trim(), q.limit)
+    }
+
+    /// N-gram 的各词元位置均为 0，词组查询命中不保证正文中连续出现。
+    /// 按原序分批检查正文，完整命中够一页就停止，避免先按时间截掉旧的完整命中。
+    fn ranked_hits(
+        &self,
+        query: &BooleanQuery,
+        keyword: &str,
+        limit: usize,
+    ) -> LibResult<Vec<SearchHit>> {
+        let searcher = self.reader.searcher();
+        let f = &self.fields;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let matcher = if keyword.is_empty() {
+            None
         } else {
-            let top = TopDocs::with_limit(q.limit).order_by_score();
-            searcher
-                .search(&bool_query, &top)
-                .map_err(|e| SearchError::Tantivy(e.to_string()))?
-                .into_iter()
-                .map(|(_score, addr)| (None, addr))
-                .collect()
+            Some(
+                RegexBuilder::new(&regex::escape(keyword))
+                    .case_insensitive(true)
+                    .build()
+                    .map_err(|e| SearchError::InvalidQuery(e.to_string()))?,
+            )
         };
 
-        let mut results = Vec::with_capacity(hits.len());
-        for (created_at_ms, doc_addr) in hits {
-            results.push(hit_from_doc(
-                &searcher,
-                doc_addr,
-                f,
-                &parsed.text,
-                created_at_ms,
-            )?);
+        let mut exact = Vec::new();
+        let mut partial = Vec::new();
+        let mut offset = 0;
+        let mut batch_size = limit;
+        loop {
+            let top = TopDocs::with_limit(batch_size).and_offset(offset);
+            let hits = if f.created_at_ms.is_some() {
+                searcher.search(
+                    query,
+                    &top.order_by_fast_field::<i64>("created_at_ms", Order::Desc),
+                )
+            } else {
+                // 旧索引无时间字段，同档内仍按 BM25 排序。
+                searcher
+                    .search(query, &top.order_by_score())
+                    .map(|hits| hits.into_iter().map(|(_, addr)| (None, addr)).collect())
+            }
+            .map_err(|e| SearchError::Tantivy(e.to_string()))?;
+
+            let count = hits.len();
+            for (created_at_ms, addr) in hits {
+                let doc: tantivy::TantivyDocument = searcher
+                    .doc(addr)
+                    .map_err(|e| SearchError::Tantivy(e.to_string()))?;
+                let body = doc
+                    .get_first(f.body)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let found = matcher.as_ref().and_then(|re| re.find(body));
+                let bucket = if matcher.is_none() || found.is_some() {
+                    &mut exact
+                } else if partial.len() < limit {
+                    &mut partial
+                } else {
+                    continue;
+                };
+                bucket.push(hit_from_doc(
+                    &doc,
+                    f,
+                    make_snippet(body, found),
+                    created_at_ms,
+                ));
+                if exact.len() == limit {
+                    return Ok(exact);
+                }
+            }
+            if count < batch_size {
+                break;
+            }
+            offset += count;
+            batch_size *= 2;
         }
-        Ok(results)
+        exact.extend(partial.into_iter().take(limit - exact.len()));
+        Ok(exact)
     }
 
     /// 重建：清空索引后由调用方重新灌入所有消息（plan §3 可重建）。
@@ -662,27 +711,20 @@ impl SearchIndex {
     }
 }
 
-/// 取回命中文档并组装 SearchHit（时间序模式下无相关性得分，score 恒 0）。
+/// 用命中文档和已高亮的正文片段组装 SearchHit。
 fn hit_from_doc(
-    searcher: &tantivy::Searcher,
-    doc_addr: tantivy::DocAddress,
+    doc: &tantivy::TantivyDocument,
     f: &SchemaFields,
-    query_text: &str,
+    snippet: String,
     created_at_ms: Option<i64>,
-) -> LibResult<SearchHit> {
-    let doc: tantivy::TantivyDocument = searcher
-        .doc(doc_addr)
-        .map_err(|e| SearchError::Tantivy(e.to_string()))?;
+) -> SearchHit {
     let get = |field: Field| -> Option<String> {
         doc.get_first(field)
             .and_then(|v| v.as_str().map(std::string::ToString::to_string))
     };
     let provider_str = get(f.provider).unwrap_or_default();
     let role_str = get(f.role).unwrap_or_default();
-    // 高亮命中片段：取 body 的前若干字符，标记查询词（仅自由文本部分）
-    let body = get(f.body).unwrap_or_default();
-    let snippet = make_snippet(&body, query_text);
-    Ok(SearchHit {
+    SearchHit {
         message_id: get(f.message_id).unwrap_or_default(),
         conversation_id: get(f.conversation_id).unwrap_or_default(),
         provider: provider_str.parse().unwrap_or(Provider::Unknown),
@@ -692,7 +734,7 @@ fn hit_from_doc(
         snippet,
         score: 0.0,
         created_at_ms,
-    })
+    }
 }
 
 fn parse_role(s: &str) -> Role {
@@ -715,58 +757,35 @@ fn escape_query(input: &str) -> String {
     format!("\"{cleaned}\"")
 }
 
-/// 生成命中片段：截取 body 中包含查询词的部分，用 » « 标记。
-///
-/// 按字符（非字节）切分，避免中文边界 panic。
-/// 输出经 HTML 转义（前端用 innerHTML 渲染 snippet，防存储型 XSS）。
-fn make_snippet(body: &str, query: &str) -> String {
-    if body.is_empty() {
-        return String::new();
-    }
-    let chars: Vec<char> = body.chars().collect();
-    let window_chars = 20;
-    let lower_body: String = chars.iter().collect::<String>().to_lowercase();
-    let lower_query = query.to_lowercase();
-    if let Some(byte_pos) = lower_body.find(&lower_query) {
-        // 把 byte_pos 转成 char 索引
-        let char_pos = lower_body[..byte_pos].chars().count();
-        let start_char = char_pos.saturating_sub(window_chars / 2);
-        let end_char = (char_pos + query.chars().count() + window_chars / 2).min(chars.len());
-        let segment: String = chars[start_char..end_char].iter().collect();
-        let prefix = if start_char > 0 { "…" } else { "" };
-        let suffix = if end_char < chars.len() { "…" } else { "" };
-        // 高亮：把 segment 里的 query 部分用 » « 包裹（大小写不敏感替换）
-        let highlighted = highlight_ci(&segment, query);
-        format!("{prefix}{highlighted}{suffix}")
-    } else {
-        let end_char = chars.len().min(window_chars);
-        let s: String = chars[..end_char].iter().collect();
-        format!("{}…", ch_domain::html::escape_html(&s))
-    }
-}
-
-/// 大小写不敏感地高亮 segment 中的 query（输出 HTML 转义）。
-fn highlight_ci(segment: &str, query: &str) -> String {
+/// 排序和高亮共用原文中的匹配范围，避免大小写转换改变 UTF-8 字节偏移。
+fn make_snippet(body: &str, found: Option<regex::Match<'_>>) -> String {
     use ch_domain::html::escape_html;
-    let lower_seg = segment.to_lowercase();
-    let lower_q = query.to_lowercase();
-    if let Some(pos) = lower_seg.find(&lower_q) {
-        let mut result = String::new();
-        result.push_str(&escape_html(&segment[..pos]));
-        result.push('»');
-        result.push_str(&escape_html(&segment[pos..pos + query.len()]));
-        result.push('«');
-        result.push_str(&escape_html(&segment[pos + query.len()..]));
-        result
-    } else {
-        escape_html(segment)
-    }
+    let Some(found) = found else {
+        let end = body.char_indices().nth(20).map(|(i, _)| i);
+        return match end {
+            Some(i) => format!("{}…", escape_html(&body[..i])),
+            None => escape_html(body),
+        };
+    };
+    let before = &body[..found.start()];
+    let after = &body[found.end()..];
+    let start = before.char_indices().rev().nth(9).map_or(0, |(i, _)| i);
+    let end = after.char_indices().nth(10).map_or(after.len(), |(i, _)| i);
+    format!(
+        "{}{}»{}«{}{}",
+        if start > 0 { "…" } else { "" },
+        escape_html(&before[start..]),
+        escape_html(found.as_str()),
+        escape_html(&after[..end]),
+        if end < after.len() { "…" } else { "" },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ch_domain::Provider;
+    use regex::Regex;
 
     fn msg(id: &str, conv: &str, title: &str, body: &str) -> IndexableMessage {
         IndexableMessage {
@@ -993,14 +1012,16 @@ mod tests {
 
     #[test]
     fn snippet_highlights_match() {
-        let s = make_snippet("前面一些文字 后台任务 后面一些文字", "后台任务");
+        let body = "前面一些文字 后台任务 后面一些文字";
+        let s = make_snippet(body, Regex::new("后台任务").expect("literal").find(body));
         assert!(s.contains("»后台任务«"));
     }
 
     #[test]
     fn snippet_escapes_html() {
         // 防存储型 XSS：正文里的 HTML 不能原样进入 snippet
-        let s = make_snippet("keyword <img src=x onerror=alert(1)> tail", "keyword");
+        let body = "keyword <img src=x onerror=alert(1)> tail";
+        let s = make_snippet(body, Regex::new("keyword").expect("literal").find(body));
         assert!(!s.contains("<img"), "raw HTML must not survive: {s}");
         assert!(s.contains("&lt;img"), "HTML must be escaped: {s}");
     }
@@ -1008,7 +1029,7 @@ mod tests {
     #[test]
     fn snippet_escapes_html_on_truncation_path() {
         // 截断路径（查询词不命中）也要转义
-        let s = make_snippet("<script>alert(1)</script> no match", "zzz");
+        let s = make_snippet("<script>alert(1)</script> no match", None);
         assert!(!s.contains("<script"), "raw HTML must not survive: {s}");
     }
 
@@ -1212,6 +1233,38 @@ mod tests {
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_unix_timestamp(secs).expect("timestamp out of range")
+    }
+
+    #[test]
+    fn exact_phrase_precedes_newer_scattered_ngrams_before_limit() {
+        let idx = SearchIndex::open_in_memory().expect("index");
+        let messages = [
+            ("old", "如何配置后台任务"),
+            ("new", "后台任务的实现"),
+            ("split1", "后台、台任、任务"),
+            ("split2", "任务 台任 后台"),
+            ("split3", "后台任 和 任务"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, body))| IndexableMessage {
+            created_at: Some(ts(1_700_000_000 + i as i64)),
+            ..msg(id, id, "后台任务", body)
+        })
+        .collect::<Vec<_>>();
+        index_samples(&idx, &messages);
+
+        let query = SearchQuery::new("type:user 后台任务");
+        let hits = idx.search(&query).expect("search");
+        let ids: Vec<_> = hits.iter().map(|h| h.message_id.as_str()).collect();
+        assert_eq!(ids, ["new", "old", "split3", "split2", "split1"]);
+        assert!(hits[0].snippet.contains("»后台任务«"));
+        for limit in [0, 1, 3] {
+            let page = idx
+                .search(&query.clone().with_limit(limit))
+                .expect("search");
+            assert_eq!(page, hits[..limit]);
+        }
     }
 
     #[test]

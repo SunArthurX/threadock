@@ -97,7 +97,7 @@ $4,553 花费,跨 5 个 Agent、1,184 条会话**。支持明暗双主题,此处
 |---|---|
 | 🔌 **10 个只读 Adapter** | ZCode · Claude Code · Cursor · MiniMax Code · Codex · DeepSeek Harness · Sun Harness · WorkBuddy · Markdown · JSONL —— 进程隔离,崩溃安全 |
 | 🗄️ **SQLite V16 + WAL** | 25+ 表、FTS5 兜底、启动自动迁移 schema |
-| 🔍 **双引擎搜索** | Tantivy(N-gram + jieba 可选)主,FTS5 兜底;支持查询语法,按消息时间倒序 |
+| 🔍 **双引擎搜索** | Tantivy(N-gram + jieba 可选)主,FTS5 兜底;支持查询语法,完整关键词优先,主引擎同档按消息时间倒序 |
 | 🧬 **统一标准化** | 6 来源 × 19 事件类型领域模型;BLAKE3 哈希、幂等、完整度评分 |
 | 📦 **内容寻址 Raw Store** | 原始 payload 全部保留,可重复提取 / 审计 |
 | 🏷️ **Workspace 自动合并** | 7 级优先级 + 置信度,支持手动覆盖 |

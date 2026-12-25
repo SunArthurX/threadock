@@ -48,7 +48,9 @@ const detailOf = (c: Conversation, mid: string): ConversationDetailDto => ({
 });
 
 describe("搜索模式：主对话分组 + 命中步进", () => {
+  let hitsInReadingOrder: SearchResult[];
   beforeEach(() => {
+    hitsInReadingOrder = treeHits;
     vi.clearAllMocks();
     localStorage.setItem("ch-onboarding-seen", "1");
     localStorage.setItem("ch-last-seen-version", APP_VERSION);
@@ -57,7 +59,7 @@ describe("搜索模式：主对话分组 + 命中步进", () => {
       switch (cmd) {
         case "list_conversations": return [convA];
         case "search_grouped": return groups;
-        case "search_tree_hits": return treeHits;
+        case "search_tree_hits": return hitsInReadingOrder;
         case "get_conversation_detail": {
           const id = (args as { conversationId?: string } | undefined)?.conversationId;
           return detailOf(id === "conv-c" ? convC : convA, id === "conv-c" ? "m-c" : "m-a");
@@ -111,6 +113,20 @@ describe("搜索模式：主对话分组 + 命中步进", () => {
     await waitFor(() => expect(container.querySelector(".hit-nav-bar")).toBeNull());
     await waitFor(() => expect(container.querySelectorAll(".search-group").length).toBe(0));
     expect(container.querySelector<HTMLInputElement>(".search-box input")!.value).toBe("");
+  });
+
+  it("点击结果先定位预览的完整命中，再按阅读顺序步进", async () => {
+    const earlier = { ...treeHits[0], message_id: "m-earlier", snippet: "西游 和 游记" };
+    hitsInReadingOrder = [earlier, ...treeHits];
+    const { container } = render(<App />);
+    const input = container.querySelector<HTMLInputElement>(".search-box input")!;
+    fireEvent.change(input, { target: { value: "西游记" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(container.querySelector(".search-result")).toBeTruthy());
+    fireEvent.click(container.querySelector(".search-result")!);
+    await waitFor(() => expect(container.querySelector(".hit-nav-count")?.textContent).toContain("2 / 3"));
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    await waitFor(() => expect(container.querySelector(".hit-nav-count")?.textContent).toContain("1 / 3"));
   });
 
   it("顶栏 ✕ 清空按钮仍可退出搜索模式并清空关键词", async () => {
