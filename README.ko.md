@@ -251,7 +251,7 @@ threadock/
 │   ├── adapter-jsonl/       JSONL 어댑터
 │   ├── adapter-claude-code/ Claude Code 어댑터
 │   ├── adapter-zcode/       ZCode 어댑터(SQLite 읽기)
-│   ├── adapter-cursor/      Cursor 어댑터(state.vscdb)
+│   ├── adapter-cursor/      Cursor 어댑터(state.vscdb + 에이전트 세션 스토어)
 │   ├── adapter-minimax/     MiniMax Code 어댑터
 │   ├── adapter-codex/       Codex 어댑터
 │   ├── adapter-deepseek-harness/ DeepSeek Harness (dsh) 어댑터

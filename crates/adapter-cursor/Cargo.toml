@@ -17,5 +17,9 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 tracing.workspace = true
 time.workspace = true
 
+[features]
+# 暴露测试夹具构造器（threadock 应用的 journey 测试共用）
+test-support = []
+
 [dev-dependencies]
 tempfile = "3"

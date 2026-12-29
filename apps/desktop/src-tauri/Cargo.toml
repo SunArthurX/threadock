@@ -72,5 +72,6 @@ tempfile = "3"
 # tauri::test mock app（命令层 E2E 旅程测试用）
 tauri = { version = "2.0", features = ["test"] }
 fs_extra = "1"
-# 应用层测试复用适配器的测试夹具（造 WorkBuddy 索引库），夹具单源
+# 应用层测试复用适配器的测试夹具（造 WorkBuddy 索引库 / Cursor 会话库），夹具单源
 ch-adapter-workbuddy = { path = "../../../crates/adapter-workbuddy", features = ["test-support"] }
+ch-adapter-cursor = { path = "../../../crates/adapter-cursor", features = ["test-support"] }

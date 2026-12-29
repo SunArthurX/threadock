@@ -232,7 +232,7 @@ threadock/
 │   ├── adapter-jsonl/       JSONL Adapter
 │   ├── adapter-claude-code/ Claude Code Adapter
 │   ├── adapter-zcode/       ZCode Adapter(SQLite 直读)
-│   ├── adapter-cursor/      Cursor Adapter(state.vscdb)
+│   ├── adapter-cursor/      Cursor Adapter(state.vscdb + Agent 会话库)
 │   ├── adapter-minimax/     MiniMax Code Adapter
 │   ├── adapter-codex/       Codex Adapter
 │   ├── adapter-deepseek-harness/ DeepSeek Harness (dsh) Adapter

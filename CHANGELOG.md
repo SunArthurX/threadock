@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Cursor 会话采集不完整**：2026-10-28 之后的 Cursor 会话大多没能入库，同步时也不报错。现在本机三处
+  Cursor 会话存储都能读取：
+  - 旧版 `state.vscdb`：2026-10-28 起 Cursor 把会话头改为分块存放（`composerConvHeaders`），适配器仍只认
+    旧字段，把这些会话当成空的跳过
+  - Cursor 3.x 的 IDE 会话：已迁到 agent-host 守护进程的 `~/.grok/agent-host-daemon/sessions/`
+  - cursor-agent CLI / ACP 会话（含 Orca 等宿主驱动的）：`~/.cursor/acp-sessions/` 与 `~/.cursor/chats/`，
+    此前完全不支持
+  Cursor 升级时复制进新库的旧会话以旧版库为准，不重复入库；新库里的会话按源侧更新时间增量同步
+- Cursor 会话里运行时注入的「用户」消息（后台任务完成通知、goal 自动续跑等）不再进入对话正文，
+  保留为「系统注入」事件；Cursor 3.x / CLI 会话的思考过程、工具调用与完整输出全量保留，并记录模型名
+- Cursor 导入：旧版会话没有会话名时，占位标题不再通过「源侧改名」同步覆盖库内标题
+- Windows / Linux 下 Cursor 来源此前因 `state.vscdb` 路径写死成 macOS 位置而不参与自动同步，现按平台解析
+
+### Known issues
+- Cursor 3.x 与 cursor-agent CLI 的会话库是 Cursor 未公开的内部格式（按内容寻址的 protobuf），字段语义
+  来自对真实库的实测；Cursor 后续版本若调整结构，需要跟进适配。在结构无法识别时整条会话跳过并记日志，
+  单个损坏的消息只跳过该条
+
 ## [1.9.1] - 2026-12-25
 
 ### Changed

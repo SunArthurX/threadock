@@ -262,16 +262,13 @@ pub(crate) async fn import_from_claude_code(
     })
 }
 
-/// Cursor state.vscdb 路径（按 OS 解析，与 ch_domain::config / ch-handoff 同源）。
-pub(crate) fn cursor_db_path() -> Result<String, String> {
-    let home = std::env::var("HOME")
+/// Cursor 数据所在的主目录。Cursor 的会话分布在三处存储（旧版 `state.vscdb`、
+/// Cursor 3.x 的 agent-host 守护进程库、cursor-agent CLI / ACP 库），发现入口是
+/// `ch_adapter_cursor::discover_all`。
+fn cursor_home() -> Result<String, String> {
+    std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
-        .map_err(|_| "no HOME")?;
-    Ok(
-        ch_domain::config::cursor_db_path(std::path::Path::new(&home))
-            .to_string_lossy()
-            .into_owned(),
-    )
+        .map_err(|_| "no HOME".to_string())
 }
 
 /// MiniMax runtime-state.sqlite 路径。
@@ -285,17 +282,20 @@ pub(crate) fn minimax_db_path() -> Result<String, String> {
 pub(crate) async fn list_cursor_sessions(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<SourceSessionDto>, String> {
-    let db = cursor_db_path()?;
-    let sessions =
-        ch_adapter_cursor::discover_sessions(&db).map_err(|e| format!("discover cursor: {e}"))?;
+    let home = cursor_home()?;
+    let sessions = ch_adapter_cursor::discover_all(&home);
     let ictx = import_ctx(&state);
     Ok(sessions
         .into_iter()
         .map(|s| SourceSessionDto {
-            imported: imported_flag(&ictx, "prov_cursor", &s.session_id, None),
+            imported: imported_flag(&ictx, "prov_cursor", &s.session_id, s.updated_at_ms),
             session_id: s.session_id,
             title: s.title,
-            detail: format!("{} 条消息", s.message_count),
+            // 旧版会话计的是 bubble 数；Cursor 3.x / CLI 的 Agent 会话计的是轮数
+            detail: match s.store {
+                ch_adapter_cursor::SessionStore::Legacy => format!("{} 条消息", s.message_count),
+                _ => format!("{} 轮对话", s.message_count),
+            },
             message_count: Some(s.message_count as i64),
         })
         .collect())
@@ -308,10 +308,14 @@ pub(crate) async fn import_from_cursor(
     session_id: String,
 ) -> Result<ImportResultDto, String> {
     run_blocking(|| {
-        let db = cursor_db_path()?;
-        let raw = ch_adapter_cursor::parse_session(&db, &session_id)
+        let home = cursor_home()?;
+        let session = ch_adapter_cursor::discover_all(&home)
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+            .ok_or_else(|| format!("session not found: {session_id}"))?;
+        let raw = ch_adapter_cursor::parse_session(&session.file_path, &session.session_id)
             .map_err(|e| format!("parse cursor: {e}"))?;
-        import_raw_to_state(&state, raw, Some("Cursor"), None)
+        import_raw_to_state(&state, raw, Some("Cursor"), session.updated_at_ms)
     })
 }
 
@@ -621,7 +625,7 @@ type ParseFn<'a> =
 /// 单个来源会话的归一化描述（表驱动同步的统一中间形态）。
 pub(crate) struct SourceItem {
     session_id: String,
-    /// 源侧更新时间（毫秒）；0 = 源不提供（如 Cursor）。
+    /// 源侧更新时间（毫秒）；0 = 源不提供（如旧版 Cursor 会话）。
     src_ms: i64,
     /// 传给 import_raw_inner 的观察时间（None = 源无可靠时间）。
     observed_ms: Option<i64>,
@@ -731,35 +735,38 @@ pub(crate) fn source_table(home: &str) -> Vec<SourceSync<'_>> {
         });
     }
 
-    // Cursor：state.vscdb（源侧无更新时间，恒视为可导入但靠内容幂等）
-    let cursor_db =
-        format!("{home}/Library/Application Support/Cursor/User/globalStorage/state.vscdb");
-    if mk(std::path::Path::new(&cursor_db).exists()) {
-        let db = cursor_db.clone();
-        let db2 = cursor_db;
+    // Cursor：旧版 state.vscdb + Cursor 3.x 的 agent-host 守护进程会话 + cursor-agent
+    // CLI / ACP 会话。会话分散在三处，各平台路径解析都在适配器里
+    if mk(ch_adapter_cursor::has_local_data(Path::new(home))) {
+        let home = home.to_string();
         out.push(SourceSync {
             provider_id: "prov_cursor",
             stat_key: "cursor",
             workspace: "Cursor",
+            // Agent 会话有源侧更新时间（库文件 mtime 模型）：只有成功导入才记观察时间；
+            // 旧版 state.vscdb 会话源侧没有更新时间，沿用导入一次即最新
             records_observed: false,
             discover: Box::new(move || {
-                ch_adapter_cursor::discover_sessions(&db)
-                    .map(|v| {
-                        v.into_iter()
-                            .map(|s| SourceItem {
-                                session_id: s.session_id.clone(),
-                                src_ms: 0,
-                                observed_ms: None,
-                                file_path: None,
-                                parent_id: None,
-                                title: listing_title(s.title),
-                            })
-                            .collect()
+                Ok(ch_adapter_cursor::discover_all(&home)
+                    .into_iter()
+                    .map(|s| SourceItem {
+                        session_id: s.session_id,
+                        src_ms: s.updated_at_ms.unwrap_or(0),
+                        observed_ms: s.updated_at_ms,
+                        file_path: Some(s.file_path),
+                        parent_id: None,
+                        // 只有源侧会话名参与「源侧改名」比对；旧版会话没有会话名时
+                        // 发现结果是占位串，让它参与会把兜底标题刷掉
+                        title: listing_title(s.source_title.unwrap_or_default()),
                     })
-                    .map_err(|e| e.to_string())
+                    .collect())
             }),
             parse: Box::new(move |it| {
-                ch_adapter_cursor::parse_session(&db2, &it.session_id).map_err(|e| e.to_string())
+                ch_adapter_cursor::parse_session(
+                    it.file_path.as_deref().unwrap_or_default(),
+                    &it.session_id,
+                )
+                .map_err(|e| e.to_string())
             }),
         });
     }
@@ -1718,6 +1725,227 @@ mod new_count_tests {
         let _home = set_home(dir.path());
         let v = sources_new_count_inner(&state).expect("count");
         assert_eq!(v.get("total"), Some(&serde_json::json!(0)));
+    }
+}
+
+/// Cursor 三处存储的端到端回归（2026-12 用户报告「最近 Cursor 收集的数据明显少了」）：
+/// 旧版 `state.vscdb` 的分块会话头、Cursor 3.x 的 agent-host 守护进程会话、
+/// cursor-agent CLI / ACP 会话都应经 auto_sync 入库，且幂等、能跟着源增量更新。
+#[cfg(test)]
+mod cursor_sync_tests {
+    use super::*;
+    use ch_adapter_cursor::test_support::{AgentStore, LegacySession};
+    use ch_daemon::{DaemonState, DaemonStateConfig};
+    use ch_domain::{Conversation, Event, EventType, Message};
+
+    /// Agent 会话夹具的创建时间基准（Unix 毫秒）。
+    const TS: i64 = 1_797_000_000_000;
+
+    /// 把文件修改时间固定到指定毫秒：Agent 会话库的新鲜度判定看库文件 mtime。
+    fn set_mtime(path: &std::path::Path, at_ms: i64) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open for mtime");
+        file.set_times(
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_millis(at_ms as u64),
+            ),
+        )
+        .expect("set mtime");
+    }
+
+    fn conv_by_source(state: &DaemonState, sid: &str) -> Conversation {
+        let repo = state.repo.lock().expect("repo lock");
+        repo.find_conversation_by_source("prov_cursor", sid)
+            .expect("query failed")
+            .unwrap_or_else(|| panic!("conversation {sid} should exist"))
+    }
+
+    fn messages_of(state: &DaemonState, conv_id: &str) -> Vec<Message> {
+        state
+            .repo
+            .lock()
+            .expect("repo lock")
+            .list_messages(conv_id)
+            .expect("query failed")
+    }
+
+    fn events_of(state: &DaemonState, conv_id: &str) -> Vec<Event> {
+        state
+            .repo
+            .lock()
+            .expect("repo lock")
+            .list_events(conv_id)
+            .expect("query failed")
+    }
+
+    /// Cursor 3.x IDE 会话：一轮提问 → 思考 → 助手正文 → 一次 Shell 调用。
+    fn ide_store() -> AgentStore {
+        let mut store = AgentStore::new("题库补全");
+        store.context_tool("call-1", "Shell", r#"{"command":"ls banks"}"#, "java basic");
+        store
+            .user_turn("/goal 给我丰富题库", "m1", TS)
+            .thinking("先看现有题库。", TS + 10, TS + 500)
+            .assistant("我先看一下目录。", TS + 500, TS + 900)
+            .tool(1, "call-1", TS + 1000, TS + 1500)
+            .finish();
+        store
+    }
+
+    /// cursor-agent CLI / ACP 会话（Orca 等宿主驱动）：`turns` 轮一问一答。
+    fn acp_store(turns: usize) -> AgentStore {
+        let mut store = AgentStore::new("可行性评估");
+        for i in 0..turns {
+            let at = TS + 10_000 + i as i64 * 1000;
+            store
+                .user_turn(&format!("ACP 提问 {i}"), &format!("a{i}"), at)
+                .assistant(&format!("ACP 回答 {i}"), at + 100, at + 200)
+                .finish();
+        }
+        store
+    }
+
+    #[test]
+    fn auto_sync_cursor_imports_all_three_stores_and_follows_updates() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        let data = tempfile::TempDir::new().expect("tempdir failed");
+        let state = DaemonState::open(DaemonStateConfig {
+            data_dir: data.path().to_path_buf(),
+            ..Default::default()
+        })
+        .expect("state open");
+
+        // 旧版 state.vscdb：会话头分块存放
+        ch_adapter_cursor::test_support::write_legacy_state(
+            home.path(),
+            &[LegacySession::new("legacy-chunked", "知识库工具优化")
+                .say("旧版提问", "2026-10-28T08:35:11.161Z")
+                .say("旧版回答", "2026-10-28T08:35:13.621Z")],
+            1,
+        );
+        let ide_db = ide_store().write_daemon(
+            &home.path().join(".grok/agent-host-daemon/sessions"),
+            "ide-1",
+            TS + 2000,
+        );
+        let acp_dir = home.path().join(".cursor/acp-sessions/acp-1");
+        let acp_db = acp_store(1).write_cli(&acp_dir, "acp-1");
+        set_mtime(&ide_db, TS + 2000);
+        set_mtime(&acp_db, TS + 20_000);
+
+        let v1 = auto_sync_inner(&state, None).expect("sync");
+        assert_eq!(v1.get("cursor_imported"), Some(&serde_json::json!(3)));
+        assert_eq!(v1.get("cursor_skipped"), Some(&serde_json::json!(0)));
+
+        let legacy = conv_by_source(&state, "legacy-chunked");
+        assert_eq!(legacy.title.as_deref(), Some("知识库工具优化"));
+        assert_eq!(
+            messages_of(&state, &legacy.id).len(),
+            2,
+            "分块会话头解析得出消息"
+        );
+
+        let ide = conv_by_source(&state, "ide-1");
+        assert_eq!(ide.title.as_deref(), Some("题库补全"));
+        let ide_messages = messages_of(&state, &ide.id);
+        assert_eq!(
+            ide_messages.len(),
+            2,
+            "用户提问 + 助手正文；思考与工具调用是事件"
+        );
+        assert_eq!(
+            ide_messages[0].content_text.as_deref(),
+            Some("/goal 给我丰富题库")
+        );
+        let events = events_of(&state, &ide.id);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event_type == EventType::Thinking)
+                .count(),
+            1
+        );
+        let shell = events
+            .iter()
+            .find(|e| e.event_type == EventType::CommandCompleted)
+            .expect("shell event");
+        assert_eq!(shell.summary.as_deref(), Some("ls banks"));
+        assert_eq!(
+            shell
+                .payload_json
+                .as_ref()
+                .and_then(|p| p["output"].as_str()),
+            Some("java basic")
+        );
+
+        let acp = conv_by_source(&state, "acp-1");
+        assert_eq!(acp.title.as_deref(), Some("可行性评估"));
+        assert_eq!(messages_of(&state, &acp.id).len(), 2);
+
+        // 幂等：源没变，全部跳过
+        let v2 = auto_sync_inner(&state, None).expect("sync 2");
+        assert_eq!(v2.get("cursor_imported"), Some(&serde_json::json!(0)));
+        assert_eq!(v2.get("cursor_skipped"), Some(&serde_json::json!(3)));
+
+        // 列表口径：三条都已导入
+        let ictx = import_ctx(&state);
+        let sessions = ch_adapter_cursor::discover_all(home.path());
+        assert_eq!(sessions.len(), 3);
+        assert!(sessions.iter().all(|s| imported_flag(
+            &ictx,
+            "prov_cursor",
+            &s.session_id,
+            s.updated_at_ms
+        )));
+
+        // 增量：ACP 会话继续（库更新）→ 只重导它，新的一轮追加进来
+        std::fs::remove_file(&acp_db).expect("remove store");
+        let acp_db = acp_store(2).write_cli(&acp_dir, "acp-1");
+        set_mtime(&acp_db, TS + 40_000);
+        let v3 = auto_sync_inner(&state, None).expect("sync 3");
+        assert_eq!(v3.get("cursor_imported"), Some(&serde_json::json!(1)));
+        assert_eq!(v3.get("cursor_skipped"), Some(&serde_json::json!(2)));
+        assert_eq!(
+            messages_of(&state, &acp.id).len(),
+            4,
+            "追加的一轮入库，原有消息不动"
+        );
+    }
+
+    /// 旧版会话的占位标题（源侧没有会话名）不能通过「源侧改名」同步刷进库：
+    /// 那会把解析时用首条用户消息兜底的标题覆盖成「Cursor 会话 (N 条消息)」。
+    #[test]
+    fn sync_keeps_stored_title_when_source_has_no_name() {
+        let _lock = HOME_LOCK.lock().expect("home lock");
+        let home = tempfile::TempDir::new().expect("tempdir failed");
+        let _home_guard = set_home(home.path());
+        let data = tempfile::TempDir::new().expect("tempdir failed");
+        let state = DaemonState::open(DaemonStateConfig {
+            data_dir: data.path().to_path_buf(),
+            ..Default::default()
+        })
+        .expect("state open");
+        ch_adapter_cursor::test_support::write_legacy_state(
+            home.path(),
+            &[LegacySession::new("unnamed-1", "")
+                .say("没有会话名的提问", "2026-10-28T08:35:11.161Z")],
+            256,
+        );
+
+        auto_sync_inner(&state, None).expect("sync");
+        assert_eq!(
+            conv_by_source(&state, "unnamed-1").title.as_deref(),
+            Some("没有会话名的提问")
+        );
+        auto_sync_inner(&state, None).expect("sync 2");
+        assert_eq!(
+            conv_by_source(&state, "unnamed-1").title.as_deref(),
+            Some("没有会话名的提问"),
+            "占位标题不参与改名同步"
+        );
     }
 }
 

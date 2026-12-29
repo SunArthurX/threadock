@@ -241,7 +241,7 @@ Threadock 目前支持从以下六个 AI 编程工具导入会话，**全部只�
 |---|---|---|
 | ZCode | `~/.zcode/cli/db/db.sqlite` | SQLite 数据库 |
 | Claude Code | `~/.claude/projects/` 下的 `.jsonl` 文件 | JSONL 会话文件 |
-| Cursor | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | SQLite 数据库 |
+| Cursor | 2026-12 之前的 IDE 会话：`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`；Cursor 3.x 的 IDE 会话：`~/.grok/agent-host-daemon/sessions/`；cursor-agent CLI / ACP 会话：`~/.cursor/acp-sessions/` 与 `~/.cursor/chats/` | SQLite 数据库 |
 | MiniMax Code | `~/.minimax/v2/sqlite/runtime-state.sqlite` | SQLite 数据库 |
 | Codex | `~/.codex/sessions/` 与 `~/.codex/archived_sessions/` 下的 `.jsonl` / `.jsonl.zst` 文件 | JSONL 会话文件（可 zstd 压缩） |
 | DeepSeek Harness (dsh) | `~/.dsh/sessions/` 下的 `session.jsonl(.zstd)` | JSONL 事件日志（可 zstd 压缩） |

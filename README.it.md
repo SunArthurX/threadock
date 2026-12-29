@@ -255,7 +255,7 @@ threadock/
 │   ├── adapter-jsonl/       adapter JSONL
 │   ├── adapter-claude-code/ adapter Claude Code
 │   ├── adapter-zcode/       adapter ZCode (lettura SQLite)
-│   ├── adapter-cursor/      adapter Cursor (state.vscdb)
+│   ├── adapter-cursor/      adapter Cursor (state.vscdb + archivi sessioni agente)
 │   ├── adapter-minimax/     adapter MiniMax Code
 │   ├── adapter-codex/       adapter Codex
 │   ├── adapter-deepseek-harness/ adapter DeepSeek Harness (dsh)
